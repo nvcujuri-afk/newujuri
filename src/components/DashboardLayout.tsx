@@ -44,7 +44,6 @@ interface NavGroup {
 
 interface DashboardLayoutProps {
   user: User;
-  isPreview: boolean;
   activeTab: NavTabId;
   onSelectTab: (tab: NavTabId) => void;
   fiscalYear: FiscalYearFilter;
@@ -88,7 +87,6 @@ const TAB_TITLES: Record<NavTabId, string> = {
 
 export function DashboardLayout({
   user,
-  isPreview,
   activeTab,
   onSelectTab,
   fiscalYear,
@@ -246,7 +244,6 @@ export function DashboardLayout({
               </p>
               <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                 {roleSubtitle}
-                {isPreview ? ' · प्रिव्यू' : ''}
               </p>
             </div>
           </div>

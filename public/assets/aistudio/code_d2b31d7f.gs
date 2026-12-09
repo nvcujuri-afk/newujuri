@@ -1052,33 +1052,6 @@ function runInstallOnlineUjuriTrigger() {
   return installOnlineUjuriTimeTrigger();
 }
 
-// Test function - Manual form submit simulation
-function testFormSubmit() {
-  // Simulate form submission data
-  var mockEvent = {
-    values: [
-      new Date().toISOString(), // Timestamp
-      'Test User',              // Name
-      '9876543210',             // Phone
-      'test@email.com',         // Email
-      'Province 1',             // Province
-      'Kathmandu',              // District
-      'KMC',                    // Local Level
-      '1',                      // Ward
-      'Ministry X',             // Ministry
-      'Test Accused',           // Accused
-      'Test complaint description', // Description
-      'Test remarks'            // Remarks
-    ],
-    range: { getRow: function() { return 1; } }
-  };
-  
-  // Call the handler function
-  handleComplaintForm(mockEvent);
-  
-  return 'Test form submission completed - check OnlineComplaints sheet';
-}
-
 // Immediate sync function - run this manually after form submission
 function syncOnlineUjuriNow() {
   return checkOnlineUjuriFormResponses();

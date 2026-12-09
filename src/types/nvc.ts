@@ -11,7 +11,6 @@ export interface User {
   status?: 'active' | 'inactive';
   lastLogin?: string;
   permissions?: string;
-  isDemo?: boolean;
 }
 
 export type ComplaintStatus = 'pending' | 'progress' | 'resolved';

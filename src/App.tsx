@@ -1,25 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  canonicalMahashakha,
-  canonicalShakha,
-  isAdminPlanningUser,
-  MAHASHAKHA_STRUCTURE,
-  parentMahashakhaForShakha,
-} from './data/nepalData';
-import {
-  PREVIEW_CALENDAR_EVENTS,
-  PREVIEW_CHARTERS,
-  PREVIEW_COMPLAINTS,
-  PREVIEW_EMP_MONITORING,
-  PREVIEW_EXAMINERS,
-  PREVIEW_INVESTIGATIONS,
-  PREVIEW_LAB_TESTS,
-  PREVIEW_NOTICES,
-  PREVIEW_NOTIFICATIONS,
-  PREVIEW_ONLINE_COMPLAINTS,
-  PREVIEW_PROJECTS,
-  PREVIEW_USERS,
-} from './data/previewData';
+import { parentMahashakhaForShakha } from './data/nepalData';
 import {
   formatCalendarEventFromSheet,
   formatCitizenCharterFromSheet,
@@ -126,22 +106,19 @@ export default function App() {
     try {
       const raw = localStorage.getItem('nvc_session');
       if (!raw) return null;
-      const parsed = JSON.parse(raw) as { user?: User };
-      if (parsed?.user?.sessionToken) setApiSessionToken(parsed.user.sessionToken);
+      const parsed = JSON.parse(raw) as { user?: User; isPreview?: boolean };
+      if (parsed?.isPreview) {
+        localStorage.removeItem('nvc_session');
+        return null;
+      }
+      if (!parsed?.user?.sessionToken) {
+        localStorage.removeItem('nvc_session');
+        return null;
+      }
+      setApiSessionToken(parsed.user.sessionToken);
       return parsed?.user || null;
     } catch {
       return null;
-    }
-  });
-
-  const [isPreview, setIsPreview] = useState<boolean>(() => {
-    try {
-      const raw = localStorage.getItem('nvc_session');
-      if (!raw) return false;
-      const parsed = JSON.parse(raw) as { isPreview?: boolean };
-      return Boolean(parsed?.isPreview);
-    } catch {
-      return false;
     }
   });
 
@@ -155,7 +132,7 @@ export default function App() {
   const [quickViewComplaint, setQuickViewComplaint] = useState<Complaint | null>(null);
 
   // Domain Datasets
-  const [notices, setNotices] = useState<Notice[]>(PREVIEW_NOTICES);
+  const [notices, setNotices] = useState<Notice[]>([]);
   const [complaints, setComplaints] = useState<Complaint[]>([]);
   const [onlineComplaints, setOnlineComplaints] = useState<OnlineComplaint[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -193,14 +170,18 @@ export default function App() {
     let active = true;
     getFromGoogleSheets<unknown[]>('getActiveNotices')
       .then((res) => {
-        if (!active || !res.success || !Array.isArray(res.data)) return;
+        if (!active) return;
+        if (!res.success || !Array.isArray(res.data)) {
+          setNotices([]);
+          return;
+        }
         const parsed = res.data
           .map((row) => formatNoticeFromSheet((row || {}) as Record<string, unknown>))
           .filter((n): n is Notice => Boolean(n));
-        if (parsed.length > 0) setNotices(parsed);
+        setNotices(parsed);
       })
       .catch(() => {
-        // retain fallback notices
+        if (active) setNotices([]);
       });
     return () => {
       active = false;
@@ -208,40 +189,8 @@ export default function App() {
   }, []);
 
   const loadAllData = useCallback(
-    async (activeUser: User, previewMode: boolean) => {
+    async (activeUser: User) => {
       setLoading(true);
-      if (previewMode) {
-        const scopedComplaints =
-          activeUser.role === 'admin' || isAdminPlanningUser(activeUser)
-            ? PREVIEW_COMPLAINTS
-            : activeUser.role === 'mahashakha'
-              ? PREVIEW_COMPLAINTS.filter((c) => {
-                  const div = canonicalMahashakha(activeUser.mahashakha);
-                  const children = MAHASHAKHA_STRUCTURE[div] || [];
-                  return c.mahashakha === div || children.includes(c.shakha);
-                })
-              : PREVIEW_COMPLAINTS.filter(
-                  (c) =>
-                    c.shakha === canonicalShakha(activeUser.shakha) ||
-                    c.assignedShakha === canonicalShakha(activeUser.shakha)
-                );
-
-        setComplaints(scopedComplaints);
-        setOnlineComplaints(PREVIEW_ONLINE_COMPLAINTS);
-        setProjects(PREVIEW_PROJECTS);
-        setExaminers(PREVIEW_EXAMINERS);
-        setEmpMonitoring(PREVIEW_EMP_MONITORING);
-        setCharters(PREVIEW_CHARTERS);
-        setInvestigations(PREVIEW_INVESTIGATIONS);
-        setLabTests(PREVIEW_LAB_TESTS);
-        setNotifications(PREVIEW_NOTIFICATIONS);
-        setCalendarEvents(PREVIEW_CALENDAR_EVENTS);
-        setNotices(PREVIEW_NOTICES);
-        setUsersList(PREVIEW_USERS);
-        setLoading(false);
-        return;
-      }
-
       try {
         const requests = [
           getFromGoogleSheets('getComplaints'),
@@ -276,7 +225,22 @@ export default function App() {
         ] = await Promise.allSettled(requests);
 
         const parsedComplaints = mapSheetList(compRes, formatComplaintFromSheet);
-        if (parsedComplaints) setComplaints(parsedComplaints);
+        if (parsedComplaints) {
+          setComplaints(parsedComplaints);
+        } else {
+          const error =
+            compRes.status === 'fulfilled'
+              ? 'message' in compRes.value
+                ? compRes.value.message
+                : undefined
+              : compRes.reason instanceof Error
+                ? compRes.reason.message
+                : String(compRes.reason);
+          notify(
+            `Google Sheets बाट उजुरी डाटा लोड भएन${error ? `: ${error}` : '।'}`,
+            'error'
+          );
+        }
 
         const parsedOnline = mapSheetList(ocRes, formatOnlineComplaintFromSheet);
         if (parsedOnline) setOnlineComplaints(parsedOnline);
@@ -326,35 +290,25 @@ export default function App() {
 
   useEffect(() => {
     if (user) {
-      void loadAllData(user, isPreview);
+      void loadAllData(user);
     }
-  }, [user, isPreview, loadAllData]);
+  }, [user, loadAllData]);
 
-  const handleLoginSuccess = (loggedUser: User, previewMode: boolean) => {
+  const handleLoginSuccess = (loggedUser: User) => {
     setApiSessionToken(loggedUser.sessionToken);
     setUser(loggedUser);
-    setIsPreview(previewMode);
     setActiveTab('dashboard');
     try {
-      localStorage.setItem(
-        'nvc_session',
-        JSON.stringify({ user: loggedUser, isPreview: previewMode })
-      );
+      localStorage.setItem('nvc_session', JSON.stringify({ user: loggedUser }));
     } catch {
       // ignore
     }
-    notify(
-      previewMode
-        ? `प्रिव्यू मोड सक्रिय भयो (${loggedUser.name})`
-        : `स्वागतम्, ${loggedUser.name}`,
-      'success'
-    );
+    notify(`स्वागतम्, ${loggedUser.name}`, 'success');
   };
 
   const handleLogout = () => {
     setApiSessionToken('');
     setUser(null);
-    setIsPreview(false);
     setComplaints([]);
     try {
       localStorage.removeItem('nvc_session');
@@ -390,12 +344,6 @@ export default function App() {
    * CRUD Handlers
    * ======================================================================== */
   const handleSaveComplaint = async (newComplaint: Complaint): Promise<boolean> => {
-    if (isPreview) {
-      setComplaints((prev) => [newComplaint, ...prev]);
-      notify('उजुरी दर्ता सफल भयो (प्रिव्यू मोड)।', 'success');
-      return true;
-    }
-
     const res = await postToGoogleSheets('saveComplaint', {
       id: newComplaint.id,
       date: newComplaint.date,
@@ -427,12 +375,6 @@ export default function App() {
   };
 
   const handleUpdateComplaint = async (id: string, patch: Partial<Complaint>): Promise<boolean> => {
-    if (isPreview) {
-      setComplaints((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
-      notify('उजुरी अद्यावधिक भयो।', 'success');
-      return true;
-    }
-
     const existing = complaints.find((c) => c.id === id);
     const merged = { ...existing, ...patch };
     const res = await postToGoogleSheets('updateComplaint', {
@@ -462,18 +404,6 @@ export default function App() {
   const handleTransferComplaint = async (id: string, targetShakha: string): Promise<boolean> => {
     const today = getCurrentNepaliDate();
     const mahashakha = parentMahashakhaForShakha(targetShakha);
-    if (isPreview) {
-      setComplaints((prev) =>
-        prev.map((c) =>
-          c.id === id
-            ? { ...c, shakha: targetShakha, assignedShakha: targetShakha, mahashakha, assignedDate: today }
-            : c
-        )
-      );
-      notify(`उजुरी "${targetShakha}" मा पठाइयो।`, 'success');
-      return true;
-    }
-
     const res = await postToGoogleSheets('transferComplaint', {
       id,
       targetShakha,
@@ -496,11 +426,6 @@ export default function App() {
   };
 
   const handleDeleteComplaint = async (id: string, password: string): Promise<boolean> => {
-    if (isPreview) {
-      setComplaints((prev) => prev.filter((c) => c.id !== id));
-      notify('उजुरी हटाइयो (प्रिव्यू मोड)।', 'success');
-      return true;
-    }
     const res = await postToGoogleSheets('deleteComplaint', { id, password });
     if (res.success) {
       setComplaints((prev) => prev.filter((c) => c.id !== id));
@@ -540,19 +465,6 @@ export default function App() {
       assignedDate,
     };
 
-    if (isPreview) {
-      setOnlineComplaints((prev) =>
-        prev.map((item) =>
-          item.id === onlineId
-            ? { ...item, status: 'progress', assignedShakha: targetShakha, assignedDate, instructions }
-            : item
-        )
-      );
-      setComplaints((prev) => [forwardedComplaint, ...prev]);
-      notify(`अनलाइन उजुरी "${targetShakha}" मा पठाइयो।`, 'success');
-      return true;
-    }
-
     const [ocRes, saveRes] = await Promise.all([
       postToGoogleSheets('updateOnlineComplaint', {
         id: onlineId,
@@ -586,13 +498,6 @@ export default function App() {
 
   // Generic Sheet CRUD Helpers
   const handleSaveProject = async (project: Project, isEdit: boolean) => {
-    if (isPreview) {
-      setProjects((prev) =>
-        isEdit ? prev.map((p) => (p.id === project.id ? project : p)) : [project, ...prev]
-      );
-      notify('आयोजना सुरक्षित भयो।', 'success');
-      return;
-    }
     const res = await postToGoogleSheets(isEdit ? 'updateProject' : 'saveProject', {
       ...project,
       project_id: project.id,
@@ -609,11 +514,6 @@ export default function App() {
   };
 
   const handleDeleteProject = async (id: string) => {
-    if (isPreview) {
-      setProjects((prev) => prev.filter((p) => p.id !== id));
-      notify('आयोजना हटाइयो।', 'success');
-      return;
-    }
     const res = await postToGoogleSheets('deleteProject', { id });
     if (res.success) {
       setProjects((prev) => prev.filter((p) => p.id !== id));
@@ -624,13 +524,6 @@ export default function App() {
   };
 
   const handleSaveExaminer = async (item: TechnicalExaminer, isEdit: boolean) => {
-    if (isPreview) {
-      setExaminers((prev) =>
-        isEdit ? prev.map((x) => (x.id === item.id ? item : x)) : [item, ...prev]
-      );
-      notify('प्राविधिक परीक्षक सुरक्षित भयो।', 'success');
-      return;
-    }
     const res = await postToGoogleSheets(
       isEdit ? 'updateTechnicalExaminer' : 'saveTechnicalExaminer',
       { ...item, createdBy: user?.username || '' }
@@ -646,11 +539,6 @@ export default function App() {
   };
 
   const handleDeleteExaminer = async (id: string) => {
-    if (isPreview) {
-      setExaminers((prev) => prev.filter((x) => x.id !== id));
-      notify('अभिलेख हटाइयो।', 'success');
-      return;
-    }
     const res = await postToGoogleSheets('deleteTechnicalExaminer', { id });
     if (res.success) {
       setExaminers((prev) => prev.filter((x) => x.id !== id));
@@ -659,13 +547,6 @@ export default function App() {
   };
 
   const handleSaveEmpMonitoring = async (record: EmployeeMonitoringRecord, isEdit: boolean) => {
-    if (isPreview) {
-      setEmpMonitoring((prev) =>
-        isEdit ? prev.map((r) => (r.id === record.id ? record : r)) : [record, ...prev]
-      );
-      notify('कर्मचारी अनुगमन विवरण सुरक्षित भयो।', 'success');
-      return;
-    }
     const res = await postToGoogleSheets(
       isEdit ? 'updateEmployeeMonitoring' : 'saveEmployeeMonitoring',
       {
@@ -685,11 +566,6 @@ export default function App() {
   };
 
   const handleDeleteEmpMonitoring = async (id: string) => {
-    if (isPreview) {
-      setEmpMonitoring((prev) => prev.filter((r) => r.id !== id));
-      notify('अभिलेख हटाइयो।', 'success');
-      return;
-    }
     const res = await postToGoogleSheets('deleteEmployeeMonitoring', { id });
     if (res.success) {
       setEmpMonitoring((prev) => prev.filter((r) => r.id !== id));
@@ -698,11 +574,6 @@ export default function App() {
   };
 
   const handleSaveCharter = async (item: CitizenCharter) => {
-    if (isPreview) {
-      setCharters((prev) => [item, ...prev]);
-      notify('नागरिक बडापत्र अनुगमन सुरक्षित भयो।', 'success');
-      return;
-    }
     const res = await postToGoogleSheets('saveCitizenCharter', {
       ...item,
       charter_id: item.id,
@@ -717,13 +588,6 @@ export default function App() {
   };
 
   const handleSaveInvestigation = async (item: Investigation, isEdit: boolean) => {
-    if (isPreview) {
-      setInvestigations((prev) =>
-        isEdit ? prev.map((x) => (x.id === item.id ? item : x)) : [item, ...prev]
-      );
-      notify('छानविन प्रतिवेदन सुरक्षित भयो।', 'success');
-      return;
-    }
     const res = await postToGoogleSheets(isEdit ? 'updateInvestigation' : 'saveInvestigation', {
       ...item,
       createdBy: user?.username || '',
@@ -739,11 +603,6 @@ export default function App() {
   };
 
   const handleDeleteInvestigation = async (id: string) => {
-    if (isPreview) {
-      setInvestigations((prev) => prev.filter((x) => x.id !== id));
-      notify('छानविन अभिलेख हटाइयो।', 'success');
-      return;
-    }
     const res = await postToGoogleSheets('deleteInvestigation', { id });
     if (res.success) {
       setInvestigations((prev) => prev.filter((x) => x.id !== id));
@@ -752,13 +611,6 @@ export default function App() {
   };
 
   const handleSaveLabTest = async (item: LaboratoryTest, isEdit: boolean) => {
-    if (isPreview) {
-      setLabTests((prev) =>
-        isEdit ? prev.map((x) => (x.id === item.id ? item : x)) : [item, ...prev]
-      );
-      notify('प्रयोगशाला परीक्षण विवरण सुरक्षित भयो।', 'success');
-      return;
-    }
     const res = await postToGoogleSheets(isEdit ? 'updateLaboratoryTest' : 'saveLaboratoryTest', {
       ...item,
       createdBy: user?.username || '',
@@ -774,11 +626,6 @@ export default function App() {
   };
 
   const handleDeleteLabTest = async (id: string) => {
-    if (isPreview) {
-      setLabTests((prev) => prev.filter((x) => x.id !== id));
-      notify('प्रयोगशाला अभिलेख हटाइयो।', 'success');
-      return;
-    }
     const res = await postToGoogleSheets('deleteLaboratoryTest', { id });
     if (res.success) {
       setLabTests((prev) => prev.filter((x) => x.id !== id));
@@ -787,13 +634,6 @@ export default function App() {
   };
 
   const handleSaveNotice = async (notice: Notice, isEdit: boolean) => {
-    if (isPreview) {
-      setNotices((prev) =>
-        isEdit ? prev.map((n) => (n.id === notice.id ? notice : n)) : [notice, ...prev]
-      );
-      notify('सूचना सुरक्षित भयो।', 'success');
-      return;
-    }
     const res = await postToGoogleSheets(isEdit ? 'updateNotice' : 'saveNotice', {
       ...notice,
       uploadedBy: notice.uploadedBy || user?.name || '',
@@ -809,11 +649,6 @@ export default function App() {
   };
 
   const handleDeleteNotice = async (id: string) => {
-    if (isPreview) {
-      setNotices((prev) => prev.filter((n) => n.id !== id));
-      notify('सूचना हटाइयो।', 'success');
-      return;
-    }
     const res = await postToGoogleSheets('deleteNotice', { id });
     if (res.success) {
       setNotices((prev) => prev.filter((n) => n.id !== id));
@@ -822,11 +657,6 @@ export default function App() {
   };
 
   const handleAddCalendarEvent = async (event: CalendarEvent) => {
-    if (isPreview) {
-      setCalendarEvents((prev) => [event, ...prev]);
-      notify('कार्यक्रम पात्रोमा थपियो।', 'success');
-      return;
-    }
     const res = await postToGoogleSheets('saveCalendarEvent', {
       ...event,
       createdBy: user?.username || '',
@@ -856,11 +686,6 @@ export default function App() {
       mahashakha: payload.mahashakha,
       status: 'active',
     };
-    if (isPreview) {
-      setUsersList((prev) => [newUserObj, ...prev.filter((u) => u.username !== payload.username)]);
-      notify('प्रयोगकर्ता सुरक्षित भयो।', 'success');
-      return;
-    }
     const res = await postToGoogleSheets('saveUser', payload);
     if (res.success) {
       setUsersList((prev) => [newUserObj, ...prev.filter((u) => u.username !== payload.username)]);
@@ -871,11 +696,6 @@ export default function App() {
   };
 
   const handleDeleteUser = async (username: string) => {
-    if (isPreview) {
-      setUsersList((prev) => prev.filter((u) => u.username !== username));
-      notify('प्रयोगकर्ता हटाइयो।', 'success');
-      return;
-    }
     const res = await postToGoogleSheets('deleteUser', { username });
     if (res.success) {
       setUsersList((prev) => prev.filter((u) => u.username !== username));
@@ -938,14 +758,13 @@ export default function App() {
     <>
       <DashboardLayout
         user={user}
-        isPreview={isPreview}
         activeTab={activeTab}
         onSelectTab={(tab) => handleNavigateTab(tab)}
         fiscalYear={fiscalYear}
         onChangeFiscalYear={setFiscalYear}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        onRefresh={() => void loadAllData(user, isPreview)}
+        onRefresh={() => void loadAllData(user)}
         refreshing={loading}
         onLogout={handleLogout}
         notifications={notifications}
@@ -1086,7 +905,6 @@ export default function App() {
           {activeTab === 'settings' && (
             <SettingsView
               user={user}
-              isPreview={isPreview}
               theme={theme}
               onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
               onChangePassword={handleChangePassword}

@@ -31,7 +31,7 @@ interface PortalEntryProps {
   notices: Notice[];
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
-  onLoginSuccess: (user: User, isPreview: boolean) => void;
+  onLoginSuccess: (user: User) => void;
   onNotify: (text: string, variant?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
@@ -95,19 +95,16 @@ export function PortalEntry({
               ? canonicalMahashakha(rawUser.mahashakha) || parentMahashakhaForShakha(userShakha)
               : '';
 
-        onLoginSuccess(
-          {
-            id: rawUser.username || rawUser.id || username.trim(),
-            username: rawUser.username || username.trim(),
-            name: rawUser.name || username.trim(),
-            role,
-            shakha: userShakha,
-            mahashakha: userMahashakha,
-            sessionToken: rawUser.sessionToken,
-            status: 'active',
-          },
-          false
-        );
+        onLoginSuccess({
+          id: rawUser.username || rawUser.id || username.trim(),
+          username: rawUser.username || username.trim(),
+          name: rawUser.name || username.trim(),
+          role,
+          shakha: userShakha,
+          mahashakha: userMahashakha,
+          sessionToken: res.sessionToken,
+          status: 'active',
+        });
       } else {
         onNotify(res.message || 'गलत प्रयोगकर्ता नाम वा पासवर्ड।', 'error');
       }
@@ -116,30 +113,6 @@ export function PortalEntry({
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const handlePreviewEnter = (role: 'admin' | 'mahashakha' | 'shakha', shakhaName?: string) => {
-    const resolvedShakha = shakhaName || SHAKHA.ADMIN_PLANNING;
-    const previewUser: User = {
-      id: role === 'admin' ? 'admin' : role === 'mahashakha' ? 'tech_div' : 'admin_planning',
-      username: role === 'admin' ? 'admin' : role === 'mahashakha' ? 'tech_div' : 'admin_planning',
-      name:
-        role === 'admin'
-          ? 'केन्द्र प्रशासक (प्रिव्यू)'
-          : role === 'mahashakha'
-            ? `${selectedMahashakha} प्रमुख`
-            : resolvedShakha,
-      role,
-      shakha: role === 'shakha' ? resolvedShakha : '',
-      mahashakha:
-        role === 'mahashakha'
-          ? selectedMahashakha
-          : role === 'shakha'
-            ? parentMahashakhaForShakha(resolvedShakha)
-            : '',
-      isDemo: true,
-    };
-    onLoginSuccess(previewUser, true);
   };
 
   const handleOnlineSubmit = async (e: React.FormEvent) => {
@@ -329,7 +302,7 @@ export function PortalEntry({
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">प्रणाली लगइन</h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  अधिकृत Google Sheets खाता वा प्रिव्यू मोड प्रयोग गर्नुहोस्
+                  अधिकृत Google Sheets खाताबाट लगइन गर्नुहोस्
                 </p>
               </div>
             </div>
@@ -438,38 +411,6 @@ export function PortalEntry({
               </button>
             </form>
 
-            {/* Quick Preview Access */}
-            <div className="mt-6 border-t border-slate-200 pt-5 dark:border-slate-800">
-              <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                द्रुत प्रिव्यू मोड (अफलाइन / परीक्षण ड्यासबोर्ड)
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                लगइन विवरण बिना नै प्रणालीको सम्पूर्ण सुविधा र ड्यासबोर्ड अवलोकन गर्नुहोस्
-              </p>
-              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <button
-                  type="button"
-                  onClick={() => handlePreviewEnter('admin')}
-                  className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  प्रशासक प्रिव्यू
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handlePreviewEnter('mahashakha')}
-                  className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  महाशाखा प्रिव्यू
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handlePreviewEnter('shakha', selectedShakha)}
-                  className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  शाखा प्रिव्यू
-                </button>
-              </div>
-            </div>
           </div>
 
           {/* Active Notice Preview */}

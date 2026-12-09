@@ -7812,20 +7812,7 @@ function getNoticesFromLocalStorage() {
     }
   }
 
-  // Add sample notice for development if none exists
-  const sampleNotice = {
-    id: 'notice_sample_001',
-    title: 'महत्त्वपूर्ण सूचना',
-    description: 'यो एउटा नमूना सूचना हो। यो सूचना प्रणालीको परीक्षण गर्न प्रयोग गरिएको हो। कृपया यसलाई बन्द गर्न "मैले पढेँ/बुझेँ" बटनमा क्लिक गर्नुहोस्।',
-    status: 'active',
-    publishDate: new Date().toISOString().split('T')[0],
-    uploadedBy: 'System Admin'
-  };
-
-  // Save sample notice to localStorage
-  localStorage.setItem('nvc_active_notice', JSON.stringify(sampleNotice));
-
-  return [sampleNotice];
+  return [];
 }
 
 function showNoticeDisplay(notice) {
@@ -8291,63 +8278,6 @@ async function fetchCountsAndUpdateUI() {
   } catch (e) {
     console.warn('fetchCountsAndUpdateUI failed', e);
   }
-}
-
-// Test helper: inject mock counts locally (no server needed) and refresh UI
-function injectMockCounts(sample) {
-  const sampleCounts = sample || {
-    helloTotal: 12,
-    helloPending: 5,
-    onlineTotal: 9,
-    onlinePending: 3,
-    onlineResolved: 6,
-    perShakha: {
-      byName: { 'Complaint Management': 2, 'Finance': 1 },
-      byKey: { 'complaint_management': 2, 'finance': 1 },
-      unassigned: 1
-    }
-  };
-  state.counts = sampleCounts;
-  try { loadSidebarNavigation(); } catch (e) { }
-  try { showDashboardView(); } catch (e) { }
-  console.log('Mock counts injected', sampleCounts);
-}
-
-function clearMockCounts() {
-  delete state.counts;
-  try { loadSidebarNavigation(); } catch (e) { }
-  try { showDashboardView(); } catch (e) { }
-  console.log('Mock counts cleared');
-}
-
-// Monkeypatch helper: intercept getFromGoogleSheets for 'getCounts' calls
-let __originalGetFromGoogleSheets = null;
-function enableMockGetCounts(mockData) {
-  if (!__originalGetFromGoogleSheets) __originalGetFromGoogleSheets = getFromGoogleSheets;
-  window.__mockCountsData = mockData || window.__mockCountsData || {
-    helloTotal: 12,
-    helloPending: 5,
-    onlineTotal: 9,
-    onlinePending: 3,
-    onlineResolved: 6,
-    perShakha: { byName: { 'Complaint Management': 2 }, byKey: { 'complaint_management': 2 }, unassigned: 1 }
-  };
-  window.getFromGoogleSheets = async function (action, params) {
-    if (String(action) === 'getCounts') {
-      return { success: true, data: window.__mockCountsData };
-    }
-    return __originalGetFromGoogleSheets.apply(this, arguments);
-  };
-  console.log('Mock getCounts enabled');
-}
-
-function disableMockGetCounts() {
-  if (__originalGetFromGoogleSheets) {
-    window.getFromGoogleSheets = __originalGetFromGoogleSheets;
-    __originalGetFromGoogleSheets = null;
-  }
-  delete window.__mockCountsData;
-  console.log('Mock getCounts disabled');
 }
 
 function updateUserInfo() {
@@ -12591,25 +12521,6 @@ async function testDirectAPI() {
   console.log('API Response:', response);
   return response;
 }
-
-// Test helper: seed sample complaints and refresh dashboard stats (no external side-effects)
-function seedSampleComplaintsAndRefresh() {
-  console.log('🧪 Seeding sample complaints for stats test...');
-  const sample = [
-    { id: 'T-1', status: 'pending', shakha: getActiveShakhaEntries()[0][1] || 'शाखा A' },
-    { id: 'T-2', status: 'progress', shakha: getActiveShakhaEntries()[1][1] || 'शाखा B' },
-    { id: 'T-3', status: 'resolved', shakha: getActiveShakhaEntries()[2][1] || 'शाखा C' },
-    { id: 'T-4', status: 'progress', shakha: getActiveShakhaEntries()[1][1] || 'शाखा B' }
-  ];
-
-  // Preserve existing complaints but prepend samples for visible effect
-  state.complaints = sample.concat(state.complaints || []);
-  updateStats();
-  console.log('📊 After seeding - total:', state.complaints.length,
-    'inProgress:', state.complaints.filter(c => c.status === 'progress').length,
-    'pending:', state.complaints.filter(c => c.status === 'pending').length);
-}
-
 
 function checkState() {
   console.log('📊 Current State:');
@@ -19331,16 +19242,6 @@ async function initializeApp() {
   if (!state.employeeMonitoring) state.employeeMonitoring = [];
   if (!state.citizenCharters) state.citizenCharters = [];
   if (!state.pagination) state.pagination = { currentPage: 1, itemsPerPage: 10 };
-
-  // Populate dummy users if empty
-  if (!state.users || state.users.length === 0) {
-    state.users = [
-      { id: 1, username: 'admin', name: 'एडमिन', role: 'admin', status: 'सक्रिय', lastLogin: new Date().toISOString().slice(0, 10) },
-      { id: 2, username: 'admin_plan', name: 'प्रशासन तथा योजना शाखा', role: 'shakha', shakha: 'ADMIN_PLANNING', status: 'सक्रिय', lastLogin: '-' },
-      { id: 3, username: 'info_collect', name: 'सूचना संकलन, अन्वेषण तथा अनुगमन शाखा', role: 'shakha', shakha: 'INFO_COLLECTION', status: 'सक्रिय', lastLogin: '-' },
-      { id: 4, username: 'complaint_mgmt', name: 'उजुरी व्यवस्थापन शाखा', role: 'shakha', shakha: 'COMPLAINT_MANAGEMENT', status: 'सक्रिय', lastLogin: '-' }
-    ];
-  }
 
   // Load from localStorage immediately and SANITIZE
   try {

@@ -26,7 +26,7 @@ import { getCurrentNepaliDate, normalizeDateToBSISO } from '../utils/nepaliCalen
 
 export const SHEETS_CONFIG = {
   WEB_APP_URL:
-    'https://script.google.com/macros/s/AKfycbziR--AJBhLw-UY1-vtgaoSh2lru2VvhB4X5rnxVokVpzYYbzUtv2-C76KYqmRpCB3f/exec',
+    'https://script.google.com/macros/s/AKfycbxbtIFUseeYYCTkQvDMIfSL5pni3tAOW0c9fbZ3mhIZA_TgnZg-eIt3iEehaPdWXgPs/exec',
   API_KEY: 'nvc2026secretkey',
   TIMEOUT: 45000,
 };
@@ -89,7 +89,13 @@ export function normalizeSourceCode(raw?: string | null): string {
 export async function getFromGoogleSheets<T = unknown>(
   action: string,
   params: Record<string, string | number | boolean | undefined> = {}
-): Promise<{ success: boolean; data?: T; message?: string; user?: User }> {
+): Promise<{
+  success: boolean;
+  data?: T;
+  message?: string;
+  user?: User;
+  sessionToken?: string;
+}> {
   const query = new URLSearchParams();
   query.set('action', action);
   query.set('apiKey', SHEETS_CONFIG.API_KEY);

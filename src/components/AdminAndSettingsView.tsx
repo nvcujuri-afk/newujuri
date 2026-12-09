@@ -274,13 +274,11 @@ export function UsersView({
  * ============================================================================ */
 export function SettingsView({
   user,
-  isPreview,
   theme,
   onToggleTheme,
   onChangePassword,
 }: {
   user: User;
-  isPreview: boolean;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onChangePassword: (oldPassword: string, newPassword: string) => Promise<boolean>;
@@ -371,56 +369,50 @@ export function SettingsView({
           <h2 className="text-sm font-semibold">पासवर्ड परिवर्तन</h2>
         </div>
 
-        {isPreview ? (
-          <p className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
-            प्रिव्यू मोडमा पासवर्ड परिवर्तन उपलब्ध छैन। वास्तविक Google Sheets खाताबाट लगइन गरी पासवर्ड परिवर्तन गर्न सकिन्छ।
-          </p>
-        ) : (
-          <form onSubmit={handlePasswordSubmit} className="mt-4 space-y-3 text-sm">
-            {errorMsg && (
-              <div className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/60 dark:text-red-300">
-                {errorMsg}
-              </div>
-            )}
-            <div>
-              <label className="mb-1 block text-xs font-medium">पुरानो पासवर्ड *</label>
-              <input
-                type="password"
-                required
-                value={oldPw}
-                onChange={(e) => setOldPw(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
-              />
+        <form onSubmit={handlePasswordSubmit} className="mt-4 space-y-3 text-sm">
+          {errorMsg && (
+            <div className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/60 dark:text-red-300">
+              {errorMsg}
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium">नयाँ पासवर्ड *</label>
-              <input
-                type="password"
-                required
-                value={newPw}
-                onChange={(e) => setNewPw(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium">नयाँ पासवर्ड पुनः टाइप गर्नुहोस् *</label>
-              <input
-                type="password"
-                required
-                value={confirmPw}
-                onChange={(e) => setConfirmPw(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-60"
-            >
-              {saving ? 'परिवर्तन हुँदैछ...' : 'पासवर्ड अपडेट गर्नुहोस्'}
-            </button>
-          </form>
-        )}
+          )}
+          <div>
+            <label className="mb-1 block text-xs font-medium">पुरानो पासवर्ड *</label>
+            <input
+              type="password"
+              required
+              value={oldPw}
+              onChange={(e) => setOldPw(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium">नयाँ पासवर्ड *</label>
+            <input
+              type="password"
+              required
+              value={newPw}
+              onChange={(e) => setNewPw(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium">नयाँ पासवर्ड पुनः टाइप गर्नुहोस् *</label>
+            <input
+              type="password"
+              required
+              value={confirmPw}
+              onChange={(e) => setConfirmPw(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-60"
+          >
+            {saving ? 'परिवर्तन हुँदैछ...' : 'पासवर्ड अपडेट गर्नुहोस्'}
+          </button>
+        </form>
       </div>
     </div>
   );
