@@ -4,6 +4,7 @@ import {
   Download,
   Edit3,
   Eye,
+  FileDown,
   Filter,
   MessageSquarePlus,
   Plus,
@@ -20,7 +21,12 @@ import {
   parentMahashakhaForShakha,
 } from '../data/nepalData';
 import type { Complaint, ComplaintStatus, User } from '../types/nvc';
-import { exportComplaintsToExcel, sourceLabelNepali, statusLabelNepali } from '../utils/exportUtils';
+import {
+  exportComplaintsToExcel,
+  exportSelectedComplaintsSamitiPdf,
+  sourceLabelNepali,
+  statusLabelNepali,
+} from '../utils/exportUtils';
 import {
   devanagariToLatin,
   formatBSDateDisplay,
@@ -34,6 +40,7 @@ interface ComplaintsViewProps {
   user: User;
   complaints: Complaint[];
   initialStatusFilter?: string;
+  initialAgeFilter?: '' | 'overdue_180' | 'critical_365';
   onCreateNew: () => void;
   onUpdateComplaint: (id: string, patch: Partial<Complaint>) => Promise<boolean>;
   onTransferComplaint: (id: string, targetShakha: string) => Promise<boolean>;
@@ -45,6 +52,7 @@ export function ComplaintsView({
   user,
   complaints,
   initialStatusFilter = '',
+  initialAgeFilter = '',
   onCreateNew,
   onUpdateComplaint,
   onTransferComplaint,
@@ -53,13 +61,18 @@ export function ComplaintsView({
 }: ComplaintsViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
+  const [ageFilter, setAgeFilter] = useState<'' | 'overdue_180' | 'critical_365'>(
+    initialAgeFilter
+  );
   const [sourceFilter, setSourceFilter] = useState('');
   const [shakhaFilter, setShakhaFilter] = useState('');
   const [ministryFilter, setMinistryFilter] = useState('');
   const [finalDecisionFilter, setFinalDecisionFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'pending_first' | 'age_desc'>('newest');
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'pending_first' | 'age_desc'>(
+    initialAgeFilter ? 'age_desc' : 'newest'
+  );
   const [filtersExpanded, setFiltersExpanded] = useState(false);
 
   const [page, setPage] = useState(1);
@@ -83,6 +96,7 @@ export function ComplaintsView({
   const [deletePassword, setDeletePassword] = useState('');
 
   const [printComplaint, setPrintComplaint] = useState<Complaint | null>(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const filteredComplaints = useMemo(() => {
     const q = devanagariToLatin(searchQuery).trim().toLowerCase();
@@ -91,6 +105,11 @@ export function ComplaintsView({
 
     const list = complaints.filter((c) => {
       if (statusFilter && c.status !== statusFilter) return false;
+      if (ageFilter === 'overdue_180') {
+        if (c.status === 'resolved' || getComplaintAgeDays(c) < 180) return false;
+      } else if (ageFilter === 'critical_365') {
+        if (c.status === 'resolved' || getComplaintAgeDays(c) < 365) return false;
+      }
       if (sourceFilter && c.source !== sourceFilter) return false;
       if (shakhaFilter && c.shakha !== shakhaFilter) return false;
       if (ministryFilter && c.ministry !== ministryFilter) return false;
@@ -130,6 +149,7 @@ export function ComplaintsView({
     complaints,
     searchQuery,
     statusFilter,
+    ageFilter,
     sourceFilter,
     shakhaFilter,
     ministryFilter,
@@ -218,6 +238,24 @@ export function ComplaintsView({
     onNotify('चयन गरिएका उजुरीमा कैफियत अद्यावधिक भयो।', 'success');
   };
 
+  const handleBulkPdfExport = async () => {
+    const selectedSet = new Set(selectedIds);
+    const chosen = filteredComplaints.filter((c) => selectedSet.has(c.id));
+    if (chosen.length === 0) return;
+    setExportingPdf(true);
+    try {
+      await exportSelectedComplaintsSamitiPdf(chosen);
+      onNotify(
+        `${latinToDevanagari(chosen.length)} उजुरीको PDF फाइल डाउनलोड भयो।`,
+        'success'
+      );
+    } catch {
+      onNotify('PDF फाइल तयार गर्न समस्या भयो। कृपया पुनः प्रयास गर्नुहोस्।', 'error');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   const handleDeleteConfirm = async () => {
     if (!deleteTarget) return;
     const ok = await onDeleteComplaint(deleteTarget.id, deletePassword);
@@ -230,6 +268,7 @@ export function ComplaintsView({
   const clearAllFilters = () => {
     setSearchQuery('');
     setStatusFilter('');
+    setAgeFilter('');
     setSourceFilter('');
     setShakhaFilter('');
     setMinistryFilter('');
@@ -242,6 +281,7 @@ export function ComplaintsView({
   const hasFilters = Boolean(
     searchQuery ||
       statusFilter ||
+      ageFilter ||
       sourceFilter ||
       shakhaFilter ||
       ministryFilter ||
@@ -282,6 +322,24 @@ export function ComplaintsView({
               <option value="pending">काम बाँकी</option>
               <option value="progress">चालु</option>
               <option value="resolved">फछ्रयौट</option>
+            </select>
+
+            <select
+              value={ageFilter}
+              onChange={(e) => {
+                setAgeFilter(e.target.value as '' | 'overdue_180' | 'critical_365');
+                setPage(1);
+              }}
+              className={`rounded-lg border px-3 py-2 text-xs font-medium ${
+                ageFilter
+                  ? 'border-amber-500 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200'
+                  : 'border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-950'
+              }`}
+              aria-label="अवधि फिल्टर"
+            >
+              <option value="">सबै अवधि</option>
+              <option value="overdue_180">१८०+ दिन पुराना (बाँकी/चालु)</option>
+              <option value="critical_365">१ वर्ष+ नाघेका (बाँकी/चालु)</option>
             </select>
 
             <select
@@ -462,6 +520,15 @@ export function ComplaintsView({
                 >
                   <MessageSquarePlus className="h-3 w-3" />
                   <span>सामूहिक कैफियत</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={exportingPdf}
+                  onClick={handleBulkPdfExport}
+                  className="inline-flex items-center gap-1 rounded border border-red-600 px-2.5 py-1 font-medium text-red-700 hover:bg-red-50 disabled:opacity-60 dark:border-red-700 dark:text-red-400 dark:hover:bg-red-950/50"
+                >
+                  <FileDown className="h-3 w-3" />
+                  <span>{exportingPdf ? 'PDF बन्दैछ...' : 'PDF Export'}</span>
                 </button>
               </div>
             )}

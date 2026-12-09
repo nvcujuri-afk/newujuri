@@ -23,7 +23,14 @@ interface DashboardOverviewProps {
   user: User;
   complaints: Complaint[];
   loading: boolean;
-  onNavigateTab: (tab: NavTabId, presetFilter?: { status?: string; district?: string }) => void;
+  onNavigateTab: (
+    tab: NavTabId,
+    presetFilter?: {
+      status?: string;
+      district?: string;
+      ageFilter?: '' | 'overdue_180' | 'critical_365';
+    }
+  ) => void;
   onViewComplaint: (complaint: Complaint) => void;
 }
 
@@ -243,7 +250,9 @@ export function DashboardOverview({
           </div>
           <button
             type="button"
-            onClick={() => onNavigateTab('complaints', { status: 'pending' })}
+            onClick={() =>
+              onNavigateTab('complaints', { status: '', ageFilter: 'overdue_180' })
+            }
             className="font-semibold text-amber-900 underline hover:no-underline dark:text-amber-300"
           >
             पुराना उजुरी हेर्नुहोस्

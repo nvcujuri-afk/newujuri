@@ -125,6 +125,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTabId>('dashboard');
   const [fiscalYear, setFiscalYear] = useState<FiscalYearFilter>('all');
   const [statusPreset, setStatusPreset] = useState<string>('');
+  const [agePreset, setAgePreset] = useState<'' | 'overdue_180' | 'critical_365'>('');
   const [statusPresetKey, setStatusPresetKey] = useState<number>(0);
 
   const [loading, setLoading] = useState(false);
@@ -724,13 +725,21 @@ export default function App() {
 
   const handleNavigateTab = (
     tab: NavTabId,
-    presetFilter?: { status?: string; district?: string }
+    presetFilter?: {
+      status?: string;
+      district?: string;
+      ageFilter?: '' | 'overdue_180' | 'critical_365';
+    }
   ) => {
-    if (presetFilter && presetFilter.status !== undefined) {
-      setStatusPreset(presetFilter.status);
+    if (presetFilter) {
+      if (presetFilter.status !== undefined) {
+        setStatusPreset(presetFilter.status);
+      }
+      setAgePreset(presetFilter.ageFilter ?? '');
       setStatusPresetKey((k) => k + 1);
     } else if (tab === 'complaints' && activeTab !== 'complaints') {
       setStatusPreset('');
+      setAgePreset('');
       setStatusPresetKey((k) => k + 1);
     }
     setActiveTab(tab);
@@ -787,6 +796,7 @@ export default function App() {
               user={user}
               complaints={fiscalFilteredComplaints}
               initialStatusFilter={statusPreset}
+              initialAgeFilter={agePreset}
               onCreateNew={() => setActiveTab('new_complaint')}
               onUpdateComplaint={handleUpdateComplaint}
               onTransferComplaint={handleTransferComplaint}
