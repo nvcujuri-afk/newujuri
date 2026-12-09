@@ -1,0 +1,397 @@
+import React, { useState } from 'react';
+import {
+  BarChart3,
+  Bell,
+  Building2,
+  CalendarDays,
+  ClipboardCheck,
+  FilePlus2,
+  FileSpreadsheet,
+  FlaskConical,
+  Globe,
+  HardHat,
+  Headphones,
+  LayoutDashboard,
+  ListChecks,
+  LogOut,
+  MapPin,
+  Megaphone,
+  Menu,
+  Moon,
+  PhoneCall,
+  RefreshCw,
+  Search,
+  Settings,
+  Shield,
+  Sun,
+  UserCog,
+  Users,
+  X,
+} from 'lucide-react';
+import { isAdminPlanningUser, isLaboratoryUser } from '../data/nepalData';
+import type { FiscalYearFilter, NavTabId, NotificationItem, User } from '../types/nvc';
+import { latinToDevanagari } from '../utils/nepaliCalendar';
+
+interface NavGroup {
+  label: string;
+  items: Array<{
+    id: NavTabId;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+  }>;
+}
+
+interface DashboardLayoutProps {
+  user: User;
+  isPreview: boolean;
+  activeTab: NavTabId;
+  onSelectTab: (tab: NavTabId) => void;
+  fiscalYear: FiscalYearFilter;
+  onChangeFiscalYear: (fy: FiscalYearFilter) => void;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
+  onRefresh: () => void;
+  refreshing: boolean;
+  onLogout: () => void;
+  notifications: NotificationItem[];
+  counts: {
+    complaints: number;
+    helloSarkar: number;
+    hotline: number;
+    online: number;
+    labTests: number;
+  };
+  children: React.ReactNode;
+}
+
+const TAB_TITLES: Record<NavTabId, string> = {
+  dashboard: 'मुख्य ड्यासबोर्ड',
+  complaints: 'उजुरी व्यवस्थापन सूची',
+  new_complaint: 'नयाँ उजुरी दर्ता',
+  hello_sarkar: 'हेल्लो सरकार उजुरी',
+  hotline: 'हटलाइन उजुरी',
+  online_complaints: 'अनलाइन उजुरीहरू',
+  technical_projects: 'प्राविधिक परीक्षण / आयोजना',
+  technical_examiners: 'प्राविधिक परीक्षक सूची',
+  employee_monitoring: 'कार्यालय तथा कर्मचारी अनुगमन',
+  citizen_charter: 'नागरिक बडापत्र अनुगमन',
+  investigations: 'छानविन तथा अन्वेषण',
+  sample_testing: 'प्रयोगशाला नमूना परीक्षण',
+  hotspot_map: 'नेपाल उजुरी हटस्पट नक्सा',
+  calendar: 'नेपाली क्यालेन्डर र कार्यक्रम',
+  reports: 'प्रतिवेदन तथा विश्लेषण',
+  notices: 'सूचना व्यवस्थापन',
+  users: 'प्रयोगकर्ता व्यवस्थापन',
+  settings: 'प्रणाली सेटिङ',
+};
+
+export function DashboardLayout({
+  user,
+  isPreview,
+  activeTab,
+  onSelectTab,
+  fiscalYear,
+  onChangeFiscalYear,
+  theme,
+  onToggleTheme,
+  onRefresh,
+  refreshing,
+  onLogout,
+  notifications,
+  counts,
+  children,
+}: DashboardLayoutProps) {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+
+  const canManageIntake = user.role === 'admin' || isAdminPlanningUser(user);
+  const canViewLab = isLaboratoryUser(user);
+  const canManageNotices = user.role === 'admin' || isAdminPlanningUser(user);
+  const isAdmin = user.role === 'admin';
+
+  const navGroups: NavGroup[] = [
+    {
+      label: 'मुख्य कार्यक्षेत्र',
+      items: [
+        { id: 'dashboard', label: 'ड्यासबोर्ड', icon: LayoutDashboard },
+        { id: 'complaints', label: 'उजुरी सूची', icon: ListChecks, badge: counts.complaints },
+        { id: 'new_complaint', label: 'नयाँ उजुरी दर्ता', icon: FilePlus2 },
+      ],
+    },
+    ...(canManageIntake
+      ? [
+          {
+            label: 'प्राप्ति माध्यम',
+            items: [
+              { id: 'hello_sarkar' as NavTabId, label: 'हेल्लो सरकार', icon: Headphones, badge: counts.helloSarkar },
+              { id: 'hotline' as NavTabId, label: 'हटलाइन उजुरी', icon: PhoneCall, badge: counts.hotline },
+              { id: 'online_complaints' as NavTabId, label: 'अनलाइन उजुरी', icon: Globe, badge: counts.online },
+            ],
+          },
+        ]
+      : []),
+    {
+      label: 'अनुगमन तथा परीक्षण',
+      items: [
+        { id: 'technical_projects', label: 'प्राविधिक आयोजना', icon: HardHat },
+        { id: 'technical_examiners', label: 'प्राविधिक परीक्षक', icon: UserCog },
+        { id: 'employee_monitoring', label: 'कार्यालय अनुगमन', icon: Building2 },
+        { id: 'citizen_charter', label: 'नागरिक बडापत्र', icon: ClipboardCheck },
+        { id: 'investigations', label: 'छानविन / अन्वेषण', icon: Search },
+        ...(canViewLab
+          ? [{ id: 'sample_testing' as NavTabId, label: 'प्रयोगशाला परीक्षण', icon: FlaskConical, badge: counts.labTests }]
+          : []),
+      ],
+    },
+    {
+      label: 'विश्लेषण र प्रणाली',
+      items: [
+        { id: 'hotspot_map', label: 'हटस्पट नक्सा', icon: MapPin },
+        { id: 'calendar', label: 'नेपाली पात्रो', icon: CalendarDays },
+        { id: 'reports', label: 'प्रतिवेदनहरू', icon: FileSpreadsheet },
+        ...(canManageNotices ? [{ id: 'notices' as NavTabId, label: 'सूचना व्यवस्थापन', icon: Megaphone }] : []),
+        ...(isAdmin ? [{ id: 'users' as NavTabId, label: 'प्रयोगकर्ताहरू', icon: Users }] : []),
+        { id: 'settings', label: 'सेटिङ', icon: Settings },
+      ],
+    },
+  ];
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  const roleSubtitle =
+    user.role === 'admin'
+      ? 'केन्द्र प्रशासक'
+      : user.role === 'mahashakha'
+        ? user.mahashakha || 'महाशाखा'
+        : user.shakha || 'शाखा';
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col bg-white dark:bg-slate-900">
+      <div className="flex items-center gap-2.5 border-b border-slate-200 px-4 py-3.5 dark:border-slate-800">
+        <img
+          src="/assets/aistudio/emblem_3f8b5b98.webp"
+          alt="नेपाल सरकार"
+          className="h-9 w-9 shrink-0 object-contain"
+        />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-xs font-bold text-slate-900 dark:text-white">
+            राष्ट्रिय सतर्कता केन्द्र
+          </p>
+          <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+            उजुरी व्यवस्थापन प्रणाली
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(false)}
+          className="rounded p-1 text-slate-500 lg:hidden"
+        >
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+
+      <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+        {navGroups.map((group) => (
+          <div key={group.label}>
+            <p className="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              {group.label}
+            </p>
+            <div className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectTab(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
+                      active
+                        ? 'bg-blue-700 text-white'
+                        : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {typeof item.badge === 'number' && item.badge > 0 && (
+                      <span
+                        className={`ml-2 shrink-0 text-[11px] tabular-nums ${
+                          active ? 'text-blue-100' : 'text-slate-400 dark:text-slate-500'
+                        }`}
+                      >
+                        {latinToDevanagari(item.badge)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+
+      <div className="border-t border-slate-200 p-3 dark:border-slate-800">
+        <div className="rounded-lg bg-slate-50 px-3 py-2.5 dark:bg-slate-950/60">
+          <div className="flex items-center gap-2">
+            <Shield className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                {user.name}
+              </p>
+              <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                {roleSubtitle}
+                {isPreview ? ' · प्रिव्यू' : ''}
+              </p>
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onLogout}
+          className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 py-2 text-xs font-medium text-slate-700 hover:bg-red-50 hover:text-red-700 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-red-950/40 dark:hover:text-red-300"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          <span>लगआउट गर्नुहोस्</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      {/* Desktop Sidebar */}
+      <aside className="no-print hidden w-64 shrink-0 border-r border-slate-200 lg:block dark:border-slate-800">
+        <div className="sticky top-0 h-screen">{sidebarContent}</div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="no-print fixed inset-0 z-50 flex lg:hidden">
+          <div className="w-64 border-r border-slate-200 dark:border-slate-800">{sidebarContent}</div>
+          <div
+            className="flex-1 bg-slate-950/50"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Bar (Top Bar Contract) */}
+        <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6 dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden dark:text-slate-300 dark:hover:bg-slate-800"
+              aria-label="मेनु खोल्नुहोस्"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="flex min-w-0 items-center gap-1.5 text-sm">
+              <span className="hidden text-slate-400 sm:inline">राष्ट्रिय सतर्कता केन्द्र</span>
+              <span className="hidden text-slate-300 sm:inline">/</span>
+              <h1 className="truncate font-semibold text-slate-900 dark:text-white">
+                {TAB_TITLES[activeTab]}
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {/* Fiscal Year Filter */}
+            <div className="hidden items-center gap-1.5 sm:flex">
+              <BarChart3 className="h-3.5 w-3.5 text-slate-400" />
+              <select
+                value={fiscalYear}
+                onChange={(e) => onChangeFiscalYear(e.target.value as FiscalYearFilter)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                aria-label="आर्थिक वर्ष छान्नुहोस्"
+              >
+                <option value="all">सबै आ.व.</option>
+                <option value="2082_83">आ.व. २०८२/८३</option>
+                <option value="2083_84">आ.व. २०८३/८४</option>
+              </select>
+            </div>
+
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={refreshing}
+              className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              title="डाटा रिफ्रेस गर्नुहोस्"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span className="hidden md:inline">रिफ्रेस</span>
+            </button>
+
+            {/* Notifications */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((v) => !v)}
+                className="relative rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                aria-label="सूचनाहरू"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white tabular-nums">
+                    {latinToDevanagari(unreadCount)}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 top-full z-40 mt-2 w-80 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-2 dark:border-slate-800">
+                    <span className="text-xs font-semibold">सूचना सन्देशहरू</span>
+                    <button
+                      type="button"
+                      onClick={() => setNotifOpen(false)}
+                      className="text-xs text-slate-400 hover:text-slate-600"
+                    >
+                      बन्द
+                    </button>
+                  </div>
+                  <div className="mt-2 max-h-64 space-y-2 overflow-y-auto">
+                    {notifications.length === 0 ? (
+                      <p className="py-4 text-center text-xs text-slate-500">नयाँ सूचना छैन।</p>
+                    ) : (
+                      notifications.slice(0, 8).map((n) => (
+                        <div
+                          key={n.id}
+                          className="rounded-lg bg-slate-50 p-2.5 text-xs dark:bg-slate-950"
+                        >
+                          <p className="font-semibold text-slate-800 dark:text-slate-200">
+                            {n.title}
+                          </p>
+                          <p className="mt-0.5 text-slate-600 dark:text-slate-400">{n.message}</p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              aria-label="थिम बदल्नुहोस्"
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-6">{children}</main>
+      </div>
+    </div>
+  );
+}

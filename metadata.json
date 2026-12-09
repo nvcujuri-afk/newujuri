@@ -1,0 +1,6 @@
+{
+  "name": "राष्ट्रिय सतर्कता केन्द्र - उजुरी व्यवस्थापन प्रणाली",
+  "description": "राष्ट्रिय सतर्कता केन्द्र (National Vigilance Centre) को आधुनिक उजुरी व्यवस्थापन, प्राविधिक परीक्षण, अनुगमन तथा विश्लेषण ड्यासबोर्ड प्रणाली।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

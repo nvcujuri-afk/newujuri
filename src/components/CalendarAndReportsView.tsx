@@ -1,0 +1,823 @@
+import React, { useMemo, useState } from 'react';
+import { CalendarDays, ChevronLeft, ChevronRight, Download, FileText, Plus, Printer } from 'lucide-react';
+import { MAHASHAKHA_STRUCTURE } from '../data/nepalData';
+import type { CalendarEvent, Complaint, User } from '../types/nvc';
+import { exportComplaintsToExcel, statusLabelNepali } from '../utils/exportUtils';
+import {
+  formatBSDateDisplay,
+  getCurrentNepaliDate,
+  getMonthCalendarMatrix,
+  latinToDevanagari,
+  NEPALI_MONTHS,
+  NEPALI_WEEKDAYS,
+  normalizeDateToBSISO,
+} from '../utils/nepaliCalendar';
+import { Modal, NepaliDatePicker, StatusLabel } from './ui/Primitives';
+
+/* ============================================================================
+ * 1. Nepali Calendar & Events View (नेपाली क्यालेन्डर र कार्यक्रम)
+ * ============================================================================ */
+export function NepaliCalendarView({
+  events,
+  onAddEvent,
+}: {
+  events: CalendarEvent[];
+  onAddEvent: (event: CalendarEvent) => Promise<void>;
+}) {
+  const todayBs = getCurrentNepaliDate();
+  const [initY, initM] = todayBs.split('-').map(Number);
+
+  const [year, setYear] = useState<number>(initY || 2083);
+  const [month, setMonth] = useState<number>(initM || 4);
+  const [selectedIso, setSelectedIso] = useState<string>(todayBs);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const [form, setForm] = useState<CalendarEvent>({
+    id: '',
+    date: todayBs,
+    title: '',
+    type: 'meeting',
+    description: '',
+  });
+
+  const weeks = useMemo(() => getMonthCalendarMatrix(year, month), [year, month]);
+
+  const eventsByDate = useMemo(() => {
+    const map = new Map<string, CalendarEvent[]>();
+    events.forEach((ev) => {
+      const iso = normalizeDateToBSISO(ev.date);
+      if (!iso) return;
+      const list = map.get(iso) || [];
+      list.push(ev);
+      map.set(iso, list);
+    });
+    return map;
+  }, [events]);
+
+  const selectedDayEvents = eventsByDate.get(selectedIso) || [];
+
+  const handlePrev = () => {
+    if (month === 1) {
+      setMonth(12);
+      setYear((y) => Math.max(2080, y - 1));
+    } else {
+      setMonth((m) => m - 1);
+    }
+  };
+
+  const handleNext = () => {
+    if (month === 12) {
+      setMonth(1);
+      setYear((y) => Math.min(2090, y + 1));
+    } else {
+      setMonth((m) => m + 1);
+    }
+  };
+
+  const openAddModal = (isoDate: string) => {
+    setForm({
+      id: `EVT-${Date.now().toString().slice(-6)}`,
+      date: isoDate,
+      title: '',
+      type: 'meeting',
+      description: '',
+    });
+    setModalOpen(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await onAddEvent(form);
+      setModalOpen(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const typeLabel: Record<CalendarEvent['type'], string> = {
+    meeting: 'बैठक',
+    inspection: 'स्थलगत अनुगमन',
+    deadline: 'म्याद / समयसीमा',
+    holiday: 'सार्वजनिक बिदा',
+    other: 'अन्य कार्यक्रम',
+  };
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-12">
+      {/* Monthly Grid */}
+      <div className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-8 dark:border-slate-800 dark:bg-slate-900">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CalendarDays className="h-4 w-4 text-blue-700 dark:text-blue-400" />
+            <h2 className="text-sm font-semibold">
+              {latinToDevanagari(year)} {NEPALI_MONTHS[month - 1]}
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handlePrev}
+              className="rounded-lg border border-slate-200 p-1.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <select
+              value={year}
+              onChange={(e) => setYear(Number(e.target.value))}
+              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
+              {Array.from({ length: 11 }, (_, i) => 2080 + i).map((y) => (
+                <option key={y} value={y}>
+                  {latinToDevanagari(y)}
+                </option>
+              ))}
+            </select>
+            <select
+              value={month}
+              onChange={(e) => setMonth(Number(e.target.value))}
+              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
+              {NEPALI_MONTHS.map((mName, idx) => (
+                <option key={mName} value={idx + 1}>
+                  {mName}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleNext}
+              className="rounded-lg border border-slate-200 p-1.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-7 gap-1 text-center text-xs font-semibold text-slate-500 dark:text-slate-400">
+          {NEPALI_WEEKDAYS.map((wd) => (
+            <div key={wd} className="py-2">
+              {wd}
+            </div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-7 gap-1">
+          {weeks.flat().map((day, idx) => {
+            if (!day) {
+              return <div key={idx} className="min-h-20 rounded-lg bg-slate-50/40 dark:bg-slate-950/30" />;
+            }
+            const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+            const dayEvents = eventsByDate.get(iso) || [];
+            const isToday = iso === todayBs;
+            const isSelected = iso === selectedIso;
+
+            return (
+              <button
+                key={iso}
+                type="button"
+                onClick={() => setSelectedIso(iso)}
+                className={`flex min-h-20 flex-col items-start justify-between rounded-lg border p-2 text-left transition ${
+                  isSelected
+                    ? 'border-blue-600 bg-blue-50/70 dark:border-blue-500 dark:bg-blue-950/40'
+                    : isToday
+                      ? 'border-emerald-500 bg-emerald-50/40 dark:border-emerald-700 dark:bg-emerald-950/20'
+                      : 'border-slate-200 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/40'
+                }`}
+              >
+                <span
+                  className={`text-xs font-semibold tabular-nums ${
+                    isToday ? 'text-emerald-700 dark:text-emerald-400' : ''
+                  }`}
+                >
+                  {latinToDevanagari(day)}
+                </span>
+                <div className="w-full space-y-0.5">
+                  {dayEvents.slice(0, 2).map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="truncate rounded bg-blue-700/10 px-1 py-0.5 text-[10px] font-medium text-blue-800 dark:bg-blue-500/20 dark:text-blue-300"
+                    >
+                      {ev.title}
+                    </div>
+                  ))}
+                  {dayEvents.length > 2 && (
+                    <div className="text-[10px] text-slate-500">
+                      +{latinToDevanagari(dayEvents.length - 2)} थप
+                    </div>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Selected Day Events */}
+      <div className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+          <div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">छानिएको मिति</p>
+            <p className="text-sm font-semibold tabular-nums">{formatBSDateDisplay(selectedIso)}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => openAddModal(selectedIso)}
+            className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800"
+          >
+            <Plus className="h-3.5 w-3.5" /> कार्यक्रम थप्नुहोस्
+          </button>
+        </div>
+
+        <div className="mt-3 space-y-2.5">
+          {selectedDayEvents.length === 0 ? (
+            <p className="py-6 text-center text-xs text-slate-500">
+              यस मितिमा कुनै कार्यक्रम दर्ता छैन।
+            </p>
+          ) : (
+            selectedDayEvents.map((ev) => (
+              <div
+                key={ev.id}
+                className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-950/60"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">{ev.title}</span>
+                  <span className="text-[11px] font-medium text-blue-700 dark:text-blue-400">
+                    {typeLabel[ev.type]}
+                  </span>
+                </div>
+                {ev.description && (
+                  <p className="mt-1 text-slate-600 dark:text-slate-300">{ev.description}</p>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="नयाँ कार्यक्रम / बैठक दर्ता">
+        <form id="cal-evt-form" onSubmit={handleSubmit} className="space-y-3 text-sm">
+          <div>
+            <label className="mb-1 block text-xs font-medium">मिति (वि.सं.) *</label>
+            <NepaliDatePicker
+              value={form.date}
+              onChange={(v) => setForm({ ...form, date: v })}
+              required
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium">कार्यक्रमको शीर्षक *</label>
+            <input
+              type="text"
+              required
+              value={form.title}
+              onChange={(e) => setForm({ ...form, title: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium">किसिम</label>
+            <select
+              value={form.type}
+              onChange={(e) =>
+                setForm({ ...form, type: e.target.value as CalendarEvent['type'] })
+              }
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="meeting">बैठक</option>
+              <option value="inspection">स्थलगत अनुगमन</option>
+              <option value="deadline">म्याद / समयसीमा</option>
+              <option value="holiday">सार्वजनिक बिदा</option>
+              <option value="other">अन्य</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium">विवरण</label>
+            <textarea
+              rows={2}
+              value={form.description || ''}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+            />
+          </div>
+        </form>
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setModalOpen(false)}
+            className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium dark:border-slate-700"
+          >
+            रद्द
+          </button>
+          <button
+            type="submit"
+            form="cal-evt-form"
+            disabled={saving}
+            className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-medium text-white hover:bg-blue-800"
+          >
+            {saving ? 'सेभ हुँदैछ...' : 'सुरक्षित गर्नुहोस्'}
+          </button>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 2. Reports & Formal NVC Monthly A4 Landscape Report View
+ * ============================================================================ */
+export function ReportsView({
+  complaints,
+  user,
+}: {
+  complaints: Complaint[];
+  user: User;
+}) {
+  const todayBs = getCurrentNepaliDate();
+  const [initY, initM] = todayBs.split('-').map(Number);
+
+  const [reportYear, setReportYear] = useState<number>(initY || 2083);
+  const [reportMonth, setReportMonth] = useState<number>(initM || 4);
+  const [monthlyOpen, setMonthlyOpen] = useState(false);
+
+  const [filterShakha, setFilterShakha] = useState('all');
+  const [filterStatus, setFilterStatus] = useState('all');
+
+  const customFiltered = useMemo(() => {
+    return complaints.filter((c) => {
+      if (filterShakha !== 'all' && c.shakha !== filterShakha) return false;
+      if (filterStatus !== 'all' && c.status !== filterStatus) return false;
+      return true;
+    });
+  }, [complaints, filterShakha, filterStatus]);
+
+  const shakhas = useMemo(() => {
+    const s = new Set<string>();
+    complaints.forEach((c) => c.shakha && s.add(c.shakha));
+    return Array.from(s);
+  }, [complaints]);
+
+  // Monthly NVC report computation matching legacy _renderMonthlyComplaintReport
+  const monthlyData = useMemo(() => {
+    const monthName = NEPALI_MONTHS[reportMonth - 1] || 'बैशाख';
+    const fyStartYear = reportMonth >= 4 ? reportYear : reportYear - 1;
+    const fiscalYearLabel = latinToDevanagari(`${fyStartYear}/${String(fyStartYear + 1).slice(-2)}`);
+    const start = `${reportYear}-${String(reportMonth).padStart(2, '0')}-01`;
+    const nextMonth =
+      reportMonth === 12
+        ? `${reportYear + 1}-01-01`
+        : `${reportYear}-${String(reportMonth + 1).padStart(2, '0')}-01`;
+    const fiscalStart = `${fyStartYear}-04-01`;
+
+    const scoped =
+      user.role === 'shakha'
+        ? complaints.filter((c) => c.shakha === user.shakha || c.assignedShakha === user.shakha)
+        : complaints;
+
+    const regDate = (c: Complaint) => normalizeDateToBSISO(c.date || c.dateNepali);
+    const decDate = (c: Complaint) => normalizeDateToBSISO(c.decisionDate);
+    const impDate = (c: Complaint) => normalizeDateToBSISO(c.implementationReceivedDate);
+    const inRange = (d: string, from: string, to: string) => Boolean(d && d >= from && d < to);
+    const isResolved = (c: Complaint) => c.status === 'resolved';
+    const hasCategory = (c: Complaint, val: string) =>
+      String(c.finalDecision || '').toLowerCase().includes(val.toLowerCase());
+
+    const byMinistry = new Map<string, Complaint[]>();
+    scoped.forEach((c) => {
+      const m = c.ministry || 'अन्य / नखुलेको निकाय';
+      const arr = byMinistry.get(m) || [];
+      arr.push(c);
+      byMinistry.set(m, arr);
+    });
+
+    const ministryRows = Array.from(byMinistry.entries()).map(([ministry, items]) => {
+      const legacy = items.filter((c) => !regDate(c) || regDate(c) < fiscalStart).length;
+      const fyPrev = items.filter((c) => regDate(c) >= fiscalStart && regDate(c) < start).length;
+      const fyThis = items.filter((c) => inRange(regDate(c), start, nextMonth)).length;
+      const fyTotal = items.filter((c) => regDate(c) >= fiscalStart).length;
+      const total = items.length;
+      const resPrev = items.filter(
+        (c) => isResolved(c) && decDate(c) >= fiscalStart && decDate(c) < start
+      ).length;
+      const resThis = items.filter((c) => isResolved(c) && inRange(decDate(c), start, nextMonth)).length;
+      const resTotal = items.filter(isResolved).length;
+      const remaining = total - resTotal;
+      const alertThis = items.filter(
+        (c) => hasCategory(c, 'सतर्क') && inRange(decDate(c), start, nextMonth)
+      ).length;
+      const sugPrev = items.filter(
+        (c) => hasCategory(c, 'सुझाव/निर्देशन') && inRange(decDate(c), fiscalStart, start)
+      ).length;
+      const sugThis = items.filter(
+        (c) => hasCategory(c, 'सुझाव/निर्देशन') && inRange(decDate(c), start, nextMonth)
+      ).length;
+      const impPrev = items.filter(
+        (c) => hasCategory(c, 'सुझाव/निर्देशन') && inRange(impDate(c), fiscalStart, start)
+      ).length;
+      const impThis = items.filter(
+        (c) => hasCategory(c, 'सुझाव/निर्देशन') && inRange(impDate(c), start, nextMonth)
+      ).length;
+      const ciaaThis = items.filter(
+        (c) => hasCategory(c, 'अ. दु. अ.आ.') && inRange(decDate(c), start, nextMonth)
+      ).length;
+      const otherThis = items.filter(
+        (c) =>
+          ['तामेली', 'छानविन तथा कारबाही', 'अन्य'].some((t) => hasCategory(c, t)) &&
+          inRange(decDate(c), start, nextMonth)
+      ).length;
+
+      const branchLabel = user.role === 'shakha' ? user.shakha || '-' : items[0]?.shakha || '-';
+      const mahashakhaLabel =
+        items[0]?.mahashakha ||
+        Object.keys(MAHASHAKHA_STRUCTURE).find((k) =>
+          MAHASHAKHA_STRUCTURE[k].includes(branchLabel)
+        ) ||
+        '-';
+
+      return {
+        ministry,
+        mahashakha: mahashakhaLabel,
+        shakha: branchLabel,
+        nums: [
+          legacy,
+          fyPrev,
+          fyThis,
+          fyTotal,
+          total,
+          resPrev,
+          resThis,
+          resTotal,
+          remaining,
+          alertThis,
+          sugPrev,
+          sugThis,
+          sugPrev + sugThis,
+          impPrev,
+          impThis,
+          impPrev + impThis,
+          ciaaThis,
+          otherThis,
+          remaining,
+        ],
+      };
+    });
+
+    const totals = Array.from({ length: 19 }, (_, idx) =>
+      ministryRows.reduce((acc, row) => acc + row.nums[idx], 0)
+    );
+
+    const sinceFY = (c: Complaint) => regDate(c) >= fiscalStart;
+    const authorityList = scoped.filter((c) => hasCategory(c, 'अ. दु. अ.आ.') && sinceFY(c));
+    const helloList = scoped.filter(
+      (c) =>
+        c.source === 'hello_sarkar' ||
+        /hs[\s-]*web|हेलो|हेल्लो/i.test(`${c.complainant} ${c.description}`)
+    );
+    const suggestionList = scoped.filter(
+      (c) => (hasCategory(c, 'सतर्क') || hasCategory(c, 'सुझाव/निर्देशन')) && sinceFY(c)
+    );
+    const investigationList = scoped.filter(
+      (c) => String(c.committeeDecision || '').includes('छानविन') && sinceFY(c)
+    );
+
+    return {
+      monthName,
+      fiscalYearLabel,
+      ministryRows,
+      totals,
+      authorityList,
+      helloList,
+      suggestionList,
+      investigationList,
+    };
+  }, [complaints, reportMonth, reportYear, user]);
+
+  return (
+    <div className="space-y-4">
+      {/* Formal Monthly Report Card */}
+      <div className="no-print rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              औपचारिक मासिक उजुरी प्रतिवेदन (A4 Landscape ढाँचा)
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              राष्ट्रिय सतर्कता केन्द्रको आधिकारिक ५-खण्डीय मासिक प्रतिवेदन तयार र प्रिन्ट गर्नुहोस्
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={reportYear}
+              onChange={(e) => setReportYear(Number(e.target.value))}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
+              {Array.from({ length: 8 }, (_, i) => 2080 + i).map((y) => (
+                <option key={y} value={y}>
+                  {latinToDevanagari(y)} साल
+                </option>
+              ))}
+            </select>
+            <select
+              value={reportMonth}
+              onChange={(e) => setReportMonth(Number(e.target.value))}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
+              {NEPALI_MONTHS.map((mName, idx) => (
+                <option key={mName} value={idx + 1}>
+                  {mName}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => setMonthlyOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-medium text-white hover:bg-blue-800"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>मासिक प्रतिवेदन हेर्नुहोस्</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Custom Filterable Analytical Report */}
+      <div className="no-print rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              कस्टम उजुरी विश्लेषण तथा Excel निर्यात
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              फेला परेका उजुरी: {latinToDevanagari(customFiltered.length)}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={filterShakha}
+              onChange={(e) => setFilterShakha(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="all">सबै शाखा</option>
+              {shakhas.map((sh) => (
+                <option key={sh} value={sh}>
+                  {sh}
+                </option>
+              ))}
+            </select>
+            <select
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="all">सबै अवस्था</option>
+              <option value="pending">काम बाँकी</option>
+              <option value="progress">चालु</option>
+              <option value="resolved">फछ्रयौट</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => exportComplaintsToExcel(customFiltered, 'NVC_Custom_Report')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              <Download className="h-3.5 w-3.5" /> Excel डाउनलोड
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+              <tr>
+                <th className="px-3 py-2.5 font-semibold">दर्ता नं.</th>
+                <th className="px-3 py-2.5 font-semibold">दर्ता मिति</th>
+                <th className="px-3 py-2.5 font-semibold">विपक्षी / निकाय</th>
+                <th className="px-3 py-2.5 font-semibold">शाखा</th>
+                <th className="px-3 py-2.5 font-semibold">निर्णय</th>
+                <th className="px-3 py-2.5 font-semibold">स्थिति</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {customFiltered.slice(0, 50).map((c) => (
+                <tr key={c.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                  <td className="px-3 py-2 font-semibold tabular-nums text-blue-700 dark:text-blue-400">
+                    {c.id}
+                  </td>
+                  <td className="px-3 py-2 tabular-nums">{formatBSDateDisplay(c.date)}</td>
+                  <td className="px-3 py-2">
+                    <p className="font-medium text-slate-900 dark:text-slate-100">{c.accused}</p>
+                    <p className="text-[11px] text-slate-500">{c.ministry || '-'}</p>
+                  </td>
+                  <td className="px-3 py-2">{c.shakha || '-'}</td>
+                  <td className="max-w-xs px-3 py-2 text-slate-600 dark:text-slate-300">
+                    {c.finalDecision || c.decision || '-'}
+                  </td>
+                  <td className="px-3 py-2">
+                    <StatusLabel status={c.status} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {customFiltered.length > 50 && (
+            <p className="mt-2 text-center text-[11px] text-slate-500">
+              शीर्ष ५० अभिलेख देखाइएको छ — पूर्ण विवरणका लागि Excel डाउनलोड गर्नुहोस्।
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Interactive Preview Modal + Printable Report */}
+      <Modal
+        open={monthlyOpen}
+        onClose={() => setMonthlyOpen(false)}
+        title={`${latinToDevanagari(reportYear)} साल ${monthlyData.monthName} महिनाको मासिक प्रतिवेदन`}
+        maxWidth="max-w-6xl"
+        footer={
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMonthlyOpen(false)}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700"
+            >
+              बन्द गर्नुहोस्
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-800"
+            >
+              <Printer className="h-3.5 w-3.5" /> प्रिन्ट / PDF सेभ
+            </button>
+          </div>
+        }
+      >
+        <FormalMonthlyReportDocument
+          year={reportYear}
+          user={user}
+          data={monthlyData}
+        />
+      </Modal>
+
+      {/* Dedicated Print-Only Output */}
+      {monthlyOpen && (
+        <div className="print-only-container bg-white p-4 text-black">
+          <FormalMonthlyReportDocument
+            year={reportYear}
+            user={user}
+            data={monthlyData}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FormalMonthlyReportDocument({
+  year,
+  user,
+  data,
+}: {
+  year: number;
+  user: User;
+  data: {
+    monthName: string;
+    fiscalYearLabel: string;
+    ministryRows: Array<{ ministry: string; mahashakha: string; shakha: string; nums: number[] }>;
+    totals: number[];
+    authorityList: Complaint[];
+    helloList: Complaint[];
+    suggestionList: Complaint[];
+    investigationList: Complaint[];
+  };
+}) {
+  const branchHeading = user.shakha || user.mahashakha || 'सबै महाशाखा तथा शाखाहरू';
+  return (
+    <div className="space-y-6 text-[11px] text-slate-900 dark:text-slate-100">
+      <div className="print-page-break">
+        <div className="mb-3 text-center">
+          <p className="font-bold">नेपाल सरकार</p>
+          <p className="text-sm font-bold">राष्ट्रिय सतर्कता केन्द्र</p>
+          <p className="font-semibold">{branchHeading}</p>
+          <p className="font-semibold">
+            {latinToDevanagari(year)} साल {data.monthName} महिनाको मासिक प्रतिवेदन (आ.व. {data.fiscalYearLabel})
+          </p>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse border border-slate-400 text-center text-[10px]">
+            <thead className="bg-slate-100 font-semibold dark:bg-slate-800">
+              <tr>
+                <th className="border border-slate-400 p-1" rowSpan={2}>निकाय / मन्त्रालय</th>
+                <th className="border border-slate-400 p-1" rowSpan={2}>शाखा</th>
+                <th className="border border-slate-400 p-1" colSpan={5}>उजुरीको सङ्ख्या</th>
+                <th className="border border-slate-400 p-1" colSpan={4}>फछ्रयौट स्थिति</th>
+                <th className="border border-slate-400 p-1" colSpan={6}>फछ्रयौट प्रकार / कार्यान्वयन</th>
+              </tr>
+              <tr>
+                <th className="border border-slate-400 p-1">अ.ल्या.</th>
+                <th className="border border-slate-400 p-1">अघिल्लो</th>
+                <th className="border border-slate-400 p-1">यस महिना</th>
+                <th className="border border-slate-400 p-1">चालु आ.व.</th>
+                <th className="border border-slate-400 p-1">जम्मा</th>
+                <th className="border border-slate-400 p-1">अघिल्लो फछ्रयौट</th>
+                <th className="border border-slate-400 p-1">यस महिना फछ्रयौट</th>
+                <th className="border border-slate-400 p-1">जम्मा फछ्रयौट</th>
+                <th className="border border-slate-400 p-1">बाँकी</th>
+                <th className="border border-slate-400 p-1">सतर्क</th>
+                <th className="border border-slate-400 p-1">सुझाव जम्मा</th>
+                <th className="border border-slate-400 p-1">कार्यान्वयन</th>
+                <th className="border border-slate-400 p-1">अ.दु.अ.आ.</th>
+                <th className="border border-slate-400 p-1">तामेली/अन्य</th>
+                <th className="border border-slate-400 p-1">मसान्त बाँकी</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.ministryRows.map((r) => (
+                <tr key={r.ministry}>
+                  <td className="border border-slate-400 p-1 text-left font-medium">{r.ministry}</td>
+                  <td className="border border-slate-400 p-1 text-left">{r.shakha}</td>
+                  <td className="border border-slate-400 p-1 tabular-nums">{latinToDevanagari(r.nums[0])}</td>
+                  <td className="border border-slate-400 p-1 tabular-nums">{latinToDevanagari(r.nums[1])}</td>
+                  <td className="border border-slate-400 p-1 tabular-nums">{latinToDevanagari(r.nums[2])}</td>
+                  <td className="border border-slate-400 p-1 tabular-nums">{latinToDevanagari(r.nums[3])}</td>
+                  <td className="border border-slate-400 p-1 font-semibold tabular-nums">{latinToDevanagari(r.nums[4])}</td>
+                  <td className="border border-slate-400 p-1 tabular-nums">{latinToDevanagari(r.nums[5])}</td>
+                  <td className="border border-slate-400 p-1 tabular-nums">{latinToDevanagari(r.nums[6])}</td>
+                  <td className="border border-slate-400 p-1 font-semibold tabular-nums">{latinToDevanagari(r.nums[7])}</td>
+                  <td className="border border-slate-400 p-1 tabular-nums">{latinToDevanagari(r.nums[8])}</td>
+                  <td className="border border-slate-400 p-1 tabular-nums">{latinToDevanagari(r.nums[9])}</td>
+                  <td className="border border-slate-400 p-1 tabular-nums">{latinToDevanagari(r.nums[12])}</td>
+                  <td className="border border-slate-400 p-1 tabular-nums">{latinToDevanagari(r.nums[15])}</td>
+                  <td className="border border-slate-400 p-1 tabular-nums">{latinToDevanagari(r.nums[16])}</td>
+                  <td className="border border-slate-400 p-1 tabular-nums">{latinToDevanagari(r.nums[17])}</td>
+                  <td className="border border-slate-400 p-1 font-semibold tabular-nums">{latinToDevanagari(r.nums[18])}</td>
+                </tr>
+              ))}
+              <tr className="bg-slate-100 font-bold dark:bg-slate-800">
+                <td className="border border-slate-400 p-1 text-left" colSpan={2}>जम्मा</td>
+                {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 15, 16, 17, 18].map((idx) => (
+                  <td key={idx} className="border border-slate-400 p-1 tabular-nums">
+                    {latinToDevanagari(data.totals[idx])}
+                  </td>
+                ))}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <SimpleReportSection title="२. अख्तियार दुरुपयोग अनुसन्धान आयोग (अ.दु.अ.आ.) मा लेखी पठाइएको विवरण" items={data.authorityList} />
+      <SimpleReportSection title="३. हेलो सरकार उजुरी विवरण" items={data.helloList} />
+      <SimpleReportSection title={`४. आ.व. ${data.fiscalYearLabel} मा दिइएका सुझाव, निर्देशन तथा सतर्क गराइएका विषय`} items={data.suggestionList} />
+      <SimpleReportSection title={`५. आ.व. ${data.fiscalYearLabel} मा छानविन टोली गठन भई निर्णय भएका विवरण`} items={data.investigationList} />
+    </div>
+  );
+}
+
+function SimpleReportSection({ title, items }: { title: string; items: Complaint[] }) {
+  return (
+    <div className="print-page-break">
+      <h4 className="mb-1.5 font-bold">{title}</h4>
+      <table className="w-full border-collapse border border-slate-400 text-left text-[10px]">
+        <thead className="bg-slate-100 font-semibold dark:bg-slate-800">
+          <tr>
+            <th className="w-10 border border-slate-400 p-1 text-center">क्र.सं.</th>
+            <th className="border border-slate-400 p-1">निकाय / मन्त्रालय</th>
+            <th className="border border-slate-400 p-1">उजुरीको संक्षिप्त व्यहोरा</th>
+            <th className="border border-slate-400 p-1">विपक्षी</th>
+            <th className="border border-slate-400 p-1">निर्णय / अवस्था</th>
+            <th className="border border-slate-400 p-1">कैफियत</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.length === 0 ? (
+            <tr>
+              <td colSpan={6} className="border border-slate-400 p-2 text-center text-slate-500">
+                कुनै अभिलेख फेला परेन।
+              </td>
+            </tr>
+          ) : (
+            items.map((c, idx) => (
+              <tr key={c.id}>
+                <td className="border border-slate-400 p-1 text-center tabular-nums">
+                  {latinToDevanagari(idx + 1)}
+                </td>
+                <td className="border border-slate-400 p-1">{c.ministry || '-'}</td>
+                <td className="border border-slate-400 p-1">{c.description}</td>
+                <td className="border border-slate-400 p-1">{c.accused || '-'}</td>
+                <td className="border border-slate-400 p-1">
+                  {c.decision || c.committeeDecision || statusLabelNepali(c.status)}
+                </td>
+                <td className="border border-slate-400 p-1">{c.remarks || '-'}</td>
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}

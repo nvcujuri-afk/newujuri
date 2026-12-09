@@ -1,0 +1,485 @@
+import {
+  canonicalMahashakha,
+  canonicalShakha,
+  normalizeDistrictName,
+  normalizeFinalDecisionType,
+  normalizeProvinceName,
+  parentMahashakhaForShakha,
+} from '../data/nepalData';
+import type {
+  CalendarEvent,
+  CitizenCharter,
+  Complaint,
+  ComplaintStatus,
+  EmployeeMonitoringRecord,
+  Investigation,
+  LaboratoryTest,
+  MonitoringEmployeeEntry,
+  Notice,
+  NotificationItem,
+  OnlineComplaint,
+  Project,
+  TechnicalExaminer,
+  User,
+} from '../types/nvc';
+import { getCurrentNepaliDate, normalizeDateToBSISO } from '../utils/nepaliCalendar';
+
+export const SHEETS_CONFIG = {
+  WEB_APP_URL:
+    'https://script.google.com/macros/s/AKfycbziR--AJBhLw-UY1-vtgaoSh2lru2VvhB4X5rnxVokVpzYYbzUtv2-C76KYqmRpCB3f/exec',
+  API_KEY: 'nvc2026secretkey',
+  TIMEOUT: 45000,
+};
+
+let activeSessionToken = '';
+
+export function setApiSessionToken(token?: string) {
+  activeSessionToken = token || '';
+}
+
+function getSessionToken(): string {
+  if (activeSessionToken) return activeSessionToken;
+  try {
+    const raw = localStorage.getItem('nvc_session');
+    if (raw) {
+      const parsed = JSON.parse(raw) as { user?: { sessionToken?: string } };
+      if (parsed?.user?.sessionToken) return parsed.user.sessionToken;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return '';
+}
+
+function makeAccessor(row: Record<string, unknown>) {
+  const lookup = new Map<string, unknown>();
+  Object.keys(row || {}).forEach((k) => {
+    lookup.set(k.trim().toLowerCase(), row[k]);
+  });
+  return (...keys: string[]): string => {
+    for (const key of keys) {
+      const val = lookup.get(key.trim().toLowerCase());
+      if (val !== undefined && val !== null && String(val).trim() !== '') {
+        return String(val).trim();
+      }
+    }
+    return '';
+  };
+}
+
+export function normalizeStatusCode(raw?: string | null): ComplaintStatus {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return 'pending';
+  if (s === 'resolved' || s === 'closed' || /फछ्रयौट|फछ्र्यौट|फछर्यौट/.test(s)) return 'resolved';
+  if (s === 'progress' || s === 'in progress' || s === 'chalu' || /चालु|चालू/.test(s)) return 'progress';
+  return 'pending';
+}
+
+export function normalizeSourceCode(raw?: string | null): string {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s || s === 'internal' || s === 'आन्तरिक' || s === 'आन्तरीक') return 'internal';
+  if (s.includes('hello') || s.includes('हेलो') || s.includes('हेल्लो')) return 'hello_sarkar';
+  if (s.includes('hotline') || s.includes('हटलाइन')) return 'hotline';
+  if (s.includes('online') || s.includes('अनलाइन')) return 'online';
+  if (s.includes('letter') || s.includes('पत्र')) return 'letter';
+  if (s.includes('email') || s.includes('इमेल')) return 'email';
+  return raw ? String(raw).trim() : 'internal';
+}
+
+export async function getFromGoogleSheets<T = unknown>(
+  action: string,
+  params: Record<string, string | number | boolean | undefined> = {}
+): Promise<{ success: boolean; data?: T; message?: string; user?: User }> {
+  const query = new URLSearchParams();
+  query.set('action', action);
+  query.set('apiKey', SHEETS_CONFIG.API_KEY);
+  if (action !== 'authenticateUser') {
+    const token = getSessionToken();
+    if (token) query.set('authToken', token);
+  }
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      query.set(k, String(v));
+    }
+  });
+  query.set('t', String(Date.now()));
+
+  const url = `${SHEETS_CONFIG.WEB_APP_URL}?${query.toString()}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SHEETS_CONFIG.TIMEOUT);
+
+  try {
+    const resp = await fetch(url, {
+      method: 'GET',
+      credentials: 'omit',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!resp.ok) {
+      return { success: false, message: `HTTP ${resp.status}` };
+    }
+    const text = await resp.text();
+    const trimmed = text.trim();
+    if (trimmed.startsWith('<')) {
+      return { success: false, message: 'Google Apps Script endpoint unavailable' };
+    }
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      return { success: true, data: parsed as T };
+    }
+    if (parsed && Array.isArray(parsed.data) && parsed.success === undefined) {
+      parsed.success = true;
+    }
+    return parsed;
+  } catch (err) {
+    clearTimeout(timer);
+    return { success: false, message: err instanceof Error ? err.message : 'Network error' };
+  }
+}
+
+export async function postToGoogleSheets<T = unknown>(
+  action: string,
+  payload: Record<string, unknown> = {}
+): Promise<{ success: boolean; data?: T; id?: string; message?: string; user?: User }> {
+  const body = new URLSearchParams();
+  body.set('action', action);
+  body.set('apiKey', SHEETS_CONFIG.API_KEY);
+  if (action !== 'authenticateUser') {
+    const token = getSessionToken();
+    if (token) body.set('authToken', token);
+  }
+  Object.entries(payload).forEach(([k, v]) => {
+    if (v !== undefined && v !== null) {
+      body.set(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+    }
+  });
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SHEETS_CONFIG.TIMEOUT);
+
+  try {
+    const resp = await fetch(SHEETS_CONFIG.WEB_APP_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+      credentials: 'omit',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!resp.ok) {
+      return { success: false, message: `HTTP ${resp.status}` };
+    }
+    const text = await resp.text();
+    const parsed = JSON.parse(text.trim());
+    return parsed;
+  } catch (err) {
+    clearTimeout(timer);
+    return { success: false, message: err instanceof Error ? err.message : 'Network error' };
+  }
+}
+
+export function formatComplaintFromSheet(raw: Record<string, unknown>): Complaint | null {
+  const get = makeAccessor(raw);
+  const id = get('id', 'complaintId', 'उजुरी दर्ता नं', 'शिकायत नं', 'Complaint ID');
+  if (!id) return null;
+
+  const shakha = canonicalShakha(
+    get('shakha', 'shakhaName', 'assignedShakha', 'सम्बन्धित शाखा', 'शाखा', 'Branch', 'Entry Branch')
+  );
+  const mahashakha =
+    canonicalMahashakha(get('mahashakha', 'mahashakhaName', 'महाशाखा')) ||
+    parentMahashakhaForShakha(shakha);
+
+  const rawDate = get('date', 'दर्ता मिति', 'मिति');
+  const districtRaw = get('district', 'जिल्ला');
+
+  return {
+    id,
+    date: normalizeDateToBSISO(rawDate) || rawDate,
+    dateNepali: get('dateNepali', 'nepaliDate', 'दर्ता मिति नेपाली', 'नेपाली मिति'),
+    complainant: get('complainant', 'complainantName', 'उजुरीकर्ताको नाम', 'उजुरकर्ता'),
+    accused: get('accused', 'accusedName', 'विपक्षी'),
+    description: get('description', 'complaintDescription', 'उजुरीको संक्षिप्त विवरण', 'विवरण'),
+    shakha,
+    mahashakha,
+    status: normalizeStatusCode(get('status', 'स्थिति')),
+    committeeDecision: get('committeeDecision', 'proposedDecision', 'समितिको निर्णय', 'प्रस्तावित निर्णय'),
+    decision: get('decision', 'अन्तिम निर्णय', 'निर्णय'),
+    decisionDate: normalizeDateToBSISO(get('decisionDate', 'निर्णय मिति')),
+    finalDecision: normalizeFinalDecisionType(get('finalDecision', 'अन्तिम निर्णयको प्रकार')),
+    remarks: get('remarks', 'कैफियत'),
+    sourceRaw: get('source', 'उजुरीको माध्यम'),
+    source: normalizeSourceCode(get('source', 'उजुरीको माध्यम') || 'internal'),
+    assignedShakha: canonicalShakha(get('assignedShakha', 'shakha', 'शाखामा पठाएको', 'सम्बन्धित शाखा')),
+    assignedDate: normalizeDateToBSISO(get('assignedDate', 'शाखामा पठाएको मिति')),
+    instructions: get('instructions', 'निर्देशन'),
+    investigationDetails: get('investigationDetails', 'छानबिनको विवरण'),
+    correspondenceDate: normalizeDateToBSISO(get('correspondenceDate', 'पत्राचार मिति')),
+    implementationReceivedDate: normalizeDateToBSISO(
+      get('implementationReceivedDate', 'कार्यान्वयनको जानकारी प्राप्त मिति')
+    ),
+    province: normalizeProvinceName(get('province', 'प्रदेश')),
+    district: normalizeDistrictName(districtRaw) || districtRaw,
+    location: get('location', 'स्थानीय तह', 'localLevel'),
+    ward: get('ward', 'वडा'),
+    ministry: get('ministry', 'मन्त्रालय/निकाय', 'organization', 'निकाय'),
+    createdBy: get('createdBy', 'सिर्जना गर्ने'),
+    createdAt: get('createdAt', 'सिर्जना मिति', 'entryDate', 'Entry Date'),
+    updatedBy: get('updatedBy', 'अपडेट गर्ने'),
+    updatedAt: get('updatedAt', 'अपडेट मिति'),
+    entryDate: get('entryDate', 'Entry Date', 'createdAt', 'सिर्जना मिति'),
+    syncedToSheets: true,
+  };
+}
+
+export function formatOnlineComplaintFromSheet(raw: Record<string, unknown>): OnlineComplaint | null {
+  const get = makeAccessor(raw);
+  const id = get('id', 'ID');
+  if (!id) return null;
+  return {
+    id,
+    date: normalizeDateToBSISO(get('date', 'दर्ता मिति')) || get('date'),
+    complainant: get('complainant', 'उजुरकर्ताको नाम र ठेगाना'),
+    phone: get('phone', 'फोन'),
+    email: get('email', 'इमेल'),
+    province: normalizeProvinceName(get('province', 'प्रदेश')),
+    district: normalizeDistrictName(get('district', 'जिल्ला')) || get('district'),
+    localLevel: get('localLevel', 'स्थानीय तह'),
+    ward: get('ward', 'वडा'),
+    ministry: get('ministry', 'मन्त्रालय/निकाय'),
+    accused: get('accused', 'विपक्षी'),
+    description: get('description', 'उजुरीको विवरण'),
+    status: normalizeStatusCode(get('status', 'स्थिति')),
+    assignedShakha: canonicalShakha(get('assignedShakha', 'assignedShakhaCode', 'शाखामा पठाएको')),
+    assignedShakhaCode: get('assignedShakhaCode'),
+    assignedDate: normalizeDateToBSISO(get('assignedDate', 'शाखामा पठाएको मिति')),
+    instructions: get('instructions', 'निर्देशन'),
+    remarks: get('remarks', 'अन्य आवश्यक कुरा', 'कैफियत'),
+    created_at: get('created_at'),
+    updated_at: get('updated_at'),
+  };
+}
+
+export function formatProjectFromSheet(raw: Record<string, unknown>): Project | null {
+  const get = makeAccessor(raw);
+  const id = get('project_id', 'id');
+  if (!id && !get('project_name')) return null;
+  return {
+    id: id || `PRJ-${Date.now()}`,
+    project_name: get('project_name', 'आयोजनाको नाम'),
+    organization: get('organization', 'निकाय'),
+    inspection_date: normalizeDateToBSISO(get('inspection_date', 'निरीक्षण मिति')),
+    non_compliances: get('non_compliances', 'त्रुटि/कैफियत'),
+    improvement_letter_date: normalizeDateToBSISO(get('improvement_letter_date')),
+    improvement_info: get('improvement_info'),
+    status: normalizeStatusCode(get('status')),
+    remarks: get('remarks'),
+    shakha: canonicalShakha(get('shakha')),
+    mahashakha: canonicalMahashakha(get('mahashakha')),
+    created_by: get('created_by'),
+    created_at: get('created_at'),
+  };
+}
+
+export function formatTechnicalExaminerFromSheet(raw: Record<string, unknown>): TechnicalExaminer | null {
+  const get = makeAccessor(raw);
+  const id = get('id', 'inspector_id');
+  const name = get('name', 'प्राविधिक परीक्षकको नाम');
+  if (!id && !name) return null;
+  return {
+    id: id || `EXM-${Date.now()}`,
+    name,
+    necRegistration: get('necRegistration', 'NEC दर्ता नं.'),
+    trainingYear: get('trainingYear', 'प्राविधिक परीक्षक तालिम लिएको वर्ष'),
+    certificateNumber: get('certificateNumber', 'प्राविधिक परीक्षक प्रमाणपत्र नं.'),
+    projectsInspected: get('projectsInspected', 'प्राविधिक परीक्षण गरेका आयोजना'),
+    remarks: get('remarks', 'कैफियत'),
+    shakha: canonicalShakha(get('shakha')),
+    createdBy: get('createdBy'),
+    createdAt: get('createdAt'),
+  };
+}
+
+function parseEmployeesField(raw: unknown): MonitoringEmployeeEntry[] {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => ({
+      name: String((item as Record<string, unknown>)?.name || (item as Record<string, unknown>)?.Name || ''),
+      post: String((item as Record<string, unknown>)?.post || (item as Record<string, unknown>)?.Post || ''),
+      symbol: String((item as Record<string, unknown>)?.symbol || (item as Record<string, unknown>)?.Symbol || ''),
+    }));
+  }
+  if (typeof raw === 'string' && raw.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parseEmployeesField(parsed) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+export function formatEmployeeMonitoringFromSheet(raw: Record<string, unknown>): EmployeeMonitoringRecord | null {
+  const get = makeAccessor(raw);
+  const id = get('ID', 'id');
+  const officeName = get('officeName', 'कार्यालय_नाम');
+  if (!id && !officeName) return null;
+
+  const uniformEmployees = parseEmployeesField(raw.uniformEmployees ?? raw['पोशाक_कर्मचारीहरु']);
+  const timeEmployees = parseEmployeesField(raw.timeEmployees ?? raw['समय_कर्मचारीहरु']);
+  const notFoundEmployees = parseEmployeesField(raw.notFoundEmployees ?? raw['कार्यकक्षमा_नभेटिएका_कर्मचारीहरु']);
+
+  return {
+    id: id || `EMP-${Date.now()}`,
+    date: normalizeDateToBSISO(get('date', 'मिति')),
+    officeName,
+    province: normalizeProvinceName(get('province', 'प्रदेश')),
+    district: normalizeDistrictName(get('district', 'जिल्ला')) || get('district'),
+    localLevel: get('localLevel', 'स्थानीय_तह'),
+    shakha: canonicalShakha(get('shakha', 'सम्बन्धित शाखा')),
+    mahashakha: canonicalMahashakha(get('mahashakha', 'महाशाखा')),
+    uniformViolationCount: Number(get('uniformViolationCount', 'पोशाक_गणना')) || uniformEmployees.length,
+    timeViolationCount: Number(get('timeViolationCount', 'समय_गणना')) || timeEmployees.length,
+    notFoundViolationCount: Number(get('notFoundViolationCount', 'कार्यकक्षमा_नभेटिएका_गणना')) || notFoundEmployees.length,
+    uniformEmployees,
+    timeEmployees,
+    notFoundEmployees,
+    instructionDate: normalizeDateToBSISO(get('instructionDate', 'निर्देशन_मिति')),
+    remarks: get('remarks', 'कैफियत'),
+    createdBy: get('createdBy', 'बनाउने'),
+    createdAt: get('createdAt', 'समय_टिम्स्ट्याम्प'),
+  };
+}
+
+export function formatCitizenCharterFromSheet(raw: Record<string, unknown>): CitizenCharter | null {
+  const get = makeAccessor(raw);
+  const id = get('charter_id', 'id');
+  const org = get('organization', 'कार्यालय');
+  if (!id && !org) return null;
+  return {
+    id: id || `CC-${Date.now()}`,
+    monitoring_date: normalizeDateToBSISO(get('monitoring_date', 'मिति')),
+    organization: org,
+    findings: get('findings', 'अवस्था'),
+    instructions: get('instructions', 'निर्देशन'),
+    instruction_date: normalizeDateToBSISO(get('instruction_date')),
+    remarks: get('remarks', 'कैफियत'),
+    created_by: get('created_by'),
+    created_at: get('created_at'),
+  };
+}
+
+export function formatInvestigationFromSheet(raw: Record<string, unknown>): Investigation | null {
+  const get = makeAccessor(raw);
+  const id = get('id');
+  const regNo = get('complaintRegNo', 'उजुरी दर्ता नं');
+  if (!id && !regNo) return null;
+  return {
+    id: id || `INV-${Date.now()}`,
+    complaintRegNo: regNo,
+    registrationDate: normalizeDateToBSISO(get('registrationDate', 'दर्ता मिति')),
+    complainant: get('complainant', 'उजुरकर्ता'),
+    accused: get('accused', 'विपक्षी'),
+    office: get('office', 'कार्यालय/निकाय'),
+    ministry: get('ministry', 'सम्बन्धित मन्त्रालय/निकाय'),
+    province: normalizeProvinceName(get('province', 'प्रदेश')),
+    district: normalizeDistrictName(get('district', 'जिल्ला')) || get('district'),
+    localLevel: get('localLevel', 'स्थानीय तह/नगर'),
+    complaintDescription: get('complaintDescription', 'उजुरीको विवरण'),
+    reportSubmissionDate: normalizeDateToBSISO(
+      get('reportSubmissionDate', 'छानविन/अन्वेषण प्रतिवेदन पेश भएको मिति')
+    ),
+    investigationOpinion: get('investigationOpinion', 'छानविन/अन्वेषणको राय'),
+    implementationDetails: get('implementationDetails', 'कार्यान्वयनका लागि लेखि पठाएको व्यहोरा'),
+    implementationDate: normalizeDateToBSISO(
+      get('implementationDate', 'कार्यान्वयनका लागि लेखि पठाएको मिति')
+    ),
+    remarks: get('remarks', 'कैफियत'),
+    shakha: canonicalShakha(get('shakha')),
+    createdBy: get('createdBy', 'सिर्जना गर्ने'),
+    createdAt: get('createdAt', 'सिर्जना मिति'),
+  };
+}
+
+export function formatLaboratoryTestFromSheet(raw: Record<string, unknown>): LaboratoryTest | null {
+  const get = makeAccessor(raw);
+  const id = get('id');
+  const sampleNumber = get('sampleNumber', 'नमूना नं');
+  if (!id && !sampleNumber) return null;
+  return {
+    id: id || `LAB-${Date.now()}`,
+    sampleNumber,
+    sampleReceivedDate: normalizeDateToBSISO(get('sampleReceivedDate', 'नमूना प्राप्त मिति')),
+    testRequester: get('testRequester', 'परीक्षण अनुरोधकर्ता'),
+    organizationName: get('organizationName', 'आयोजनाको नाम'),
+    ministry: get('ministry', 'मन्त्रालय/निकाय'),
+    testMaterial: get('testMaterial', 'परीक्षण गर्ने सामग्री'),
+    testDate: normalizeDateToBSISO(get('testDate', 'परीक्षण गरिएको मिति')),
+    testMethod: get('testMethod', 'परीक्षण विधि'),
+    testEquipment: get('testEquipment', 'परीक्षण गर्ने उपकरण'),
+    testResult: get('testResult', 'परीक्षण नतीजा'),
+    remarks: get('remarks', 'कैफियत'),
+    shakha: canonicalShakha(get('shakha')),
+    createdBy: get('createdBy'),
+    createdAt: get('createdAt'),
+  };
+}
+
+export function formatNoticeFromSheet(raw: Record<string, unknown>): Notice | null {
+  const get = makeAccessor(raw);
+  const id = get('id', 'ID', 'noticeId', 'सूचना ID');
+  const title = get('title', 'Title', 'शीर्षक');
+  if (!id && !title) return null;
+  const statusRaw = get('status', 'Status', 'स्थिति').toLowerCase();
+  return {
+    id: id || `NOT-${Date.now()}`,
+    title,
+    description: get('description', 'Description', 'विवरण'),
+    status: statusRaw === 'inactive' || statusRaw === 'निष्क्रिय' ? 'inactive' : 'active',
+    publishDate: normalizeDateToBSISO(get('publishDate', 'PublishDate', 'प्रकाशित मिति')) || getCurrentNepaliDate(),
+    uploadedBy: get('uploadedBy', 'UploadedBy', 'अपलोड गर्ने'),
+    createdAt: get('createdAt', 'CreatedAt', 'सिर्जना मिति'),
+  };
+}
+
+export function formatNotificationFromSheet(raw: Record<string, unknown>): NotificationItem | null {
+  const get = makeAccessor(raw);
+  const id = get('notification_id', 'id');
+  const title = get('title', 'शीर्षक');
+  if (!id && !title) return null;
+  return {
+    id: id || `NTF-${Date.now()}`,
+    title,
+    message: get('message', 'सन्देश'),
+    time: get('time'),
+    targetShakha: canonicalShakha(get('target_shakha', 'targetShakha')),
+    type: get('type') || 'info',
+    sender: get('sender'),
+    read: get('read').toLowerCase() === 'true',
+    created_at: get('created_at'),
+  };
+}
+
+export function formatCalendarEventFromSheet(raw: Record<string, unknown>): CalendarEvent | null {
+  const get = makeAccessor(raw);
+  const id = get('id', 'event_id');
+  const title = get('title', 'शीर्षक');
+  if (!id && !title) return null;
+  const typeRaw = get('type') as CalendarEvent['type'];
+  return {
+    id: id || `EVT-${Date.now()}`,
+    date: normalizeDateToBSISO(get('date', 'मिति')) || getCurrentNepaliDate(),
+    title,
+    type: ['meeting', 'inspection', 'deadline', 'holiday', 'other'].includes(typeRaw) ? typeRaw : 'other',
+    description: get('description', 'विवरण'),
+    createdBy: get('createdBy'),
+  };
+}
+
+export function generateComplaintId(): string {
+  const random = Math.floor(1000 + Math.random() * 9000);
+  const bsYear = getCurrentNepaliDate().split('-')[0] || '2083';
+  return `NVC-${bsYear}-${random}`;
+}
