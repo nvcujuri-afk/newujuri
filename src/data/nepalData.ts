@@ -129,11 +129,14 @@ export function isAdminPlanningUser(user?: { role?: string; shakha?: string } | 
   );
 }
 
-export function isLaboratoryUser(user?: { role?: string; shakha?: string } | null): boolean {
+export function canAccessTechnicalModules(
+  user?: { role?: string; shakha?: string; mahashakha?: string } | null
+): boolean {
   if (!user) return false;
+  if (user.role === 'admin') return true;
   return (
-    user.role === 'admin' ||
-    canonicalShakha(user.shakha) === SHAKHA.LABORATORY_TESTING
+    canonicalMahashakha(user.mahashakha) === MAHASHAKHA.TECHNICAL ||
+    parentMahashakhaForShakha(user.shakha) === MAHASHAKHA.TECHNICAL
   );
 }
 

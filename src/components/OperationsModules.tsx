@@ -30,11 +30,16 @@ import type {
   User,
 } from '../types/nvc';
 import { exportRecordsToExcel, statusLabelNepali } from '../utils/exportUtils';
-import { formatBSDateDisplay, getCurrentNepaliDate, latinToDevanagari } from '../utils/nepaliCalendar';
+import {
+  formatBSDateDisplay,
+  getCurrentNepaliDate,
+  latinToDevanagari,
+  normalizeDateToBSISO,
+} from '../utils/nepaliCalendar';
 import { EmptyState, Modal, NepaliDatePicker, StatusLabel } from './ui/Primitives';
 
 /* ============================================================================
- * 1. Technical Projects View (प्राविधिक परीक्षण / आयोजना)
+ * 1. Technical Inspection View (प्राविधिक परीक्षण)
  * ============================================================================ */
 export function TechnicalProjectsView({
   projects,
@@ -170,16 +175,16 @@ export function TechnicalProjectsView({
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-800"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>नयाँ आयोजना थप्नुहोस्</span>
+            <span>नयाँ प्राविधिक परीक्षण थप्नुहोस्</span>
           </button>
         </div>
       </div>
 
       {filtered.length === 0 ? (
         <EmptyState
-          title="प्राविधिक आयोजना विवरण उपलब्ध छैन"
+          title="प्राविधिक परीक्षण विवरण उपलब्ध छैन"
           description="स्थलगत प्राविधिक परीक्षण गरिएका आयोजनाको विवरण यहाँ दर्ता गर्न सकिन्छ।"
-          actionLabel="नयाँ आयोजना थप्नुहोस्"
+          actionLabel="नयाँ प्राविधिक परीक्षण थप्नुहोस्"
           onAction={openNew}
         />
       ) : (
@@ -244,7 +249,7 @@ export function TechnicalProjectsView({
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editing ? 'आयोजना विवरण सम्पादन' : 'नयाँ प्राविधिक आयोजना दर्ता'}
+        title={editing ? 'प्राविधिक परीक्षण विवरण सम्पादन' : 'नयाँ प्राविधिक परीक्षण दर्ता'}
       >
         <form id="project-form" onSubmit={handleSubmit} className="space-y-3 text-sm">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -347,11 +352,11 @@ export function TechnicalProjectsView({
       <Modal
         open={Boolean(confirmDeleteId)}
         onClose={() => setConfirmDeleteId(null)}
-        title="आयोजना हटाउने पुष्टि"
+        title="प्राविधिक परीक्षण हटाउने पुष्टि"
         maxWidth="max-w-md"
       >
         <p className="text-sm text-slate-600 dark:text-slate-300">
-          के तपाईं यो प्राविधिक आयोजनाको अभिलेख हटाउन निश्चित हुनुहुन्छ?
+          के तपाईं यो प्राविधिक परीक्षणको अभिलेख हटाउन निश्चित हुनुहुन्छ?
         </p>
         <div className="mt-4 flex justify-end gap-2">
           <button
@@ -726,15 +731,18 @@ function EmployeeGroupEditor({
 export function EmployeeMonitoringView({
   records,
   user,
+  initialMonthFilter = '',
   onSave,
   onDelete,
 }: {
   records: EmployeeMonitoringRecord[];
   user: User;
+  initialMonthFilter?: string;
   onSave: (record: EmployeeMonitoringRecord, isEdit: boolean) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
   const [search, setSearch] = useState('');
+  const [monthFilter, setMonthFilter] = useState(initialMonthFilter);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<EmployeeMonitoringRecord | null>(null);
   const [saving, setSaving] = useState(false);
@@ -760,13 +768,16 @@ export function EmployeeMonitoringView({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return records;
-    return records.filter((r) =>
-      `${r.officeName} ${r.district || ''} ${r.province || ''} ${r.remarks || ''}`
+    return records.filter((record) => {
+      if (monthFilter && !normalizeDateToBSISO(record.date).startsWith(monthFilter)) {
+        return false;
+      }
+      if (!q) return true;
+      return `${record.officeName} ${record.district || ''} ${record.province || ''} ${record.remarks || ''}`
         .toLowerCase()
-        .includes(q)
-    );
-  }, [records, search]);
+        .includes(q);
+    });
+  }, [records, search, monthFilter]);
 
   const openNew = () => {
     setEditing(null);
@@ -826,6 +837,14 @@ export function EmployeeMonitoringView({
             className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm dark:border-slate-700 dark:bg-slate-950"
           />
         </div>
+        {monthFilter && (
+          <div className="flex items-center gap-2 rounded-md bg-blue-50 px-2.5 py-1.5 text-[11px] text-blue-800 dark:bg-blue-950/40 dark:text-blue-300">
+            <span>महिनाको फिल्टर: {latinToDevanagari(monthFilter.replace('-', '/'))}</span>
+            <button type="button" onClick={() => setMonthFilter('')} className="font-semibold underline">
+              हटाउनुहोस्
+            </button>
+          </div>
+        )}
         <button
           type="button"
           onClick={openNew}

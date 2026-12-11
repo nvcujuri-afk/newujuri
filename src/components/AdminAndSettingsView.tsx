@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { KeyRound, Moon, Plus, Shield, Sun, Trash2, Users } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { KeyRound, Moon, Plus, RefreshCw, Shield, Sun, Trash2, Users } from 'lucide-react';
 import { ACTIVE_SHAKHA_CODES, MAHASHAKHA, SHAKHA } from '../data/nepalData';
-import type { User, UserRole } from '../types/nvc';
+import type { AuditLog, User, UserRole } from '../types/nvc';
+import { getFromGoogleSheets, postToGoogleSheets } from '../services/sheetsApi';
 import { Modal } from './ui/Primitives';
 
 /* ============================================================================
@@ -264,6 +265,242 @@ export function UsersView({
             हटाउनुहोस्
           </button>
         </div>
+      </Modal>
+    </div>
+  );
+}
+
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  authenticateUser: 'लगइन',
+  saveComplaint: 'उजुरी दर्ता',
+  updateComplaint: 'उजुरी अद्यावधिक',
+  deleteComplaint: 'उजुरी मेटाइयो',
+  transferComplaint: 'उजुरी शाखा स्थानान्तरण',
+  saveUser: 'प्रयोगकर्ता थप/अद्यावधिक',
+  deleteUser: 'प्रयोगकर्ता मेटाइयो',
+  changeOwnPassword: 'पासवर्ड परिवर्तन',
+  saveProject: 'प्राविधिक परीक्षण दर्ता',
+  updateProject: 'प्राविधिक परीक्षण अद्यावधिक',
+  deleteProject: 'प्राविधिक परीक्षण मेटाइयो',
+  saveTechnicalExaminer: 'प्राविधिक परीक्षक थपियो',
+  deleteTechnicalExaminer: 'प्राविधिक परीक्षक मेटाइयो',
+  saveEmployeeMonitoring: 'कार्यालय अनुगमन दर्ता',
+  updateEmployeeMonitoring: 'कार्यालय अनुगमन अद्यावधिक',
+  deleteEmployeeMonitoring: 'कार्यालय अनुगमन मेटाइयो',
+  saveInvestigation: 'छानविन दर्ता',
+  updateInvestigation: 'छानविन अद्यावधिक',
+  deleteInvestigation: 'छानविन मेटाइयो',
+};
+
+function formatAuditTimestamp(timestamp: string): string {
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime())
+    ? timestamp
+    : new Intl.DateTimeFormat('ne-NP', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+}
+
+export function AuditLogsView({
+  onNotify,
+}: {
+  onNotify: (text: string, variant?: 'success' | 'error' | 'warning' | 'info') => void;
+}) {
+  const [logs, setLogs] = useState<AuditLog[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState<
+    { type: 'delete'; id: string } | { type: 'clear' } | null
+  >(null);
+
+  const loadAuditLogs = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await getFromGoogleSheets<AuditLog[]>('getAuditLogs');
+      if (!response.success || !Array.isArray(response.data)) {
+        onNotify(response.message || 'अडिट लग लोड गर्न सकिएन।', 'error');
+        setLogs([]);
+        return;
+      }
+      setLogs(response.data);
+    } finally {
+      setLoading(false);
+    }
+  }, [onNotify]);
+
+  useEffect(() => {
+    void loadAuditLogs();
+  }, [loadAuditLogs]);
+
+  const confirmAction = async () => {
+    if (!pendingAction) return;
+    setBusy(true);
+    try {
+      const response =
+        pendingAction.type === 'clear'
+          ? await postToGoogleSheets('clearAuditLogs')
+          : await postToGoogleSheets('deleteAuditLog', { id: pendingAction.id });
+      if (!response.success) {
+        onNotify(response.message || 'अडिट लग मेटाउन सकिएन।', 'error');
+        return;
+      }
+
+      setLogs((current) =>
+        pendingAction.type === 'clear'
+          ? []
+          : current.filter((entry) => entry.id !== pendingAction.id)
+      );
+      setPendingAction(null);
+      onNotify(
+        pendingAction.type === 'clear' ? 'सबै अडिट लग मेटाइयो।' : 'अडिट लग मेटाइयो।',
+        'success'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">प्रयोगकर्ता अडिट लग</h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            सबै प्रयोगकर्ताका लगइन र प्रणालीमा गरिएका परिवर्तनहरू
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-slate-500 tabular-nums">
+            जम्मा {logs.length} अभिलेख
+          </span>
+          <button
+            type="button"
+            onClick={() => void loadAuditLogs()}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            रिफ्रेस
+          </button>
+          <button
+            type="button"
+            onClick={() => setPendingAction({ type: 'clear' })}
+            disabled={loading || busy || logs.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3 py-2 text-xs font-medium text-white hover:bg-red-800 disabled:opacity-50"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            सबै मेटाउनुहोस्
+          </button>
+        </div>
+      </div>
+
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[850px] text-left text-xs">
+            <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+              <tr>
+                <th className="px-4 py-3 font-semibold">मिति / समय</th>
+                <th className="px-4 py-3 font-semibold">प्रयोगकर्ता</th>
+                <th className="px-4 py-3 font-semibold">भूमिका / शाखा</th>
+                <th className="px-4 py-3 font-semibold">कार्य</th>
+                <th className="px-4 py-3 font-semibold">रेकर्ड नं.</th>
+                <th className="px-4 py-3 font-semibold">नतिजा</th>
+                <th className="px-4 py-3 text-right font-semibold">कार्य</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {logs.map((entry) => (
+                <tr key={entry.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                  <td className="whitespace-nowrap px-4 py-3 text-slate-600 dark:text-slate-300">
+                    {formatAuditTimestamp(entry.timestamp)}
+                  </td>
+                  <td className="px-4 py-3">
+                    <p className="font-medium text-slate-900 dark:text-slate-100">{entry.name || entry.username}</p>
+                    <p className="text-[11px] text-slate-500">{entry.username}</p>
+                  </td>
+                  <td className="max-w-[200px] px-4 py-3 text-slate-600 dark:text-slate-300">
+                    <p>{entry.role === 'admin' ? 'प्रशासक' : entry.role === 'mahashakha' ? 'महाशाखा' : entry.role || '-'}</p>
+                    <p className="truncate text-[11px] text-slate-500">{entry.shakha || entry.mahashakha || '-'}</p>
+                  </td>
+                  <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-200">
+                    {AUDIT_ACTION_LABELS[entry.action] || entry.action}
+                  </td>
+                  <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-300">{entry.recordId || '-'}</td>
+                  <td className="px-4 py-3">
+                    <span
+                      className={`rounded-full px-2 py-1 text-[10px] font-medium ${
+                        entry.result === 'success'
+                          ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                          : 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300'
+                      }`}
+                    >
+                      {entry.result === 'success' ? 'सफल' : 'असफल'}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <button
+                      type="button"
+                      onClick={() => setPendingAction({ type: 'delete', id: entry.id })}
+                      disabled={busy}
+                      className="rounded p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-700 disabled:opacity-50 dark:hover:bg-red-950/50"
+                      title="अडिट लग मेटाउनुहोस्"
+                      aria-label={`${entry.username} को अडिट लग मेटाउनुहोस्`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {!loading && logs.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
+                    अडिट लग उपलब्ध छैन।
+                  </td>
+                </tr>
+              )}
+              {loading && (
+                <tr>
+                  <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
+                    अडिट लग लोड हुँदैछ...
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <Modal
+        open={Boolean(pendingAction)}
+        onClose={() => {
+          if (!busy) setPendingAction(null);
+        }}
+        title={pendingAction?.type === 'clear' ? 'सबै अडिट लग मेटाउने?' : 'अडिट लग मेटाउने?'}
+        maxWidth="max-w-md"
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setPendingAction(null)}
+              disabled={busy}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700"
+            >
+              रद्द
+            </button>
+            <button
+              type="button"
+              onClick={() => void confirmAction()}
+              disabled={busy}
+              className="rounded-lg bg-red-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-50"
+            >
+              {busy ? 'मेटिँदैछ...' : 'मेटाउनुहोस्'}
+            </button>
+          </div>
+        }
+      >
+        <p className="text-sm text-slate-600 dark:text-slate-300">
+          {pendingAction?.type === 'clear'
+            ? 'सबै प्रयोगकर्ताका अडिट लग स्थायी रूपमा मेटिनेछन्। यो कार्य पूर्ववत गर्न सकिँदैन।'
+            : 'यो अडिट लग स्थायी रूपमा मेटिनेछ। यो कार्य पूर्ववत गर्न सकिँदैन।'}
+        </p>
       </Modal>
     </div>
   );

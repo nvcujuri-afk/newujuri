@@ -33,7 +33,8 @@ export function NewComplaintForm({
   onCancel,
   onNotify,
 }: NewComplaintFormProps) {
-  const [id, setId] = useState(generateComplaintId);
+  const [suggestedId] = useState(generateComplaintId);
+  const [id, setId] = useState('');
   const [date, setDate] = useState(getCurrentNepaliDate);
   const [source, setSource] = useState('internal');
   const [complainant, setComplainant] = useState('');
@@ -134,7 +135,7 @@ export function NewComplaintForm({
 
     setSubmitting(true);
     const complaint: Complaint = {
-      id: id.trim() || generateComplaintId(),
+      id: id.trim() || suggestedId,
       date: date || getCurrentNepaliDate(),
       complainant: complainant.trim(),
       accused: accused.trim(),
@@ -183,9 +184,9 @@ export function NewComplaintForm({
             <label className="mb-1 block text-xs font-medium">उजुरी दर्ता नं *</label>
             <input
               type="text"
-              required
               value={id}
               onChange={(e) => setId(e.target.value)}
+              placeholder={suggestedId}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums dark:border-slate-700 dark:bg-slate-950"
             />
           </div>

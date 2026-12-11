@@ -5,7 +5,7 @@
 
   // Google Sheets configuration (moved from script.js)
   NVC.Config.GOOGLE_SHEETS_CONFIG = NVC.Config.GOOGLE_SHEETS_CONFIG || {
-    WEB_APP_URL: 'https://script.google.com/macros/s/AKfycbziR--AJBhLw-UY1-vtgaoSh2lru2VvhB4X5rnxVokVpzYYbzUtv2-C76KYqmRpCB3f/exec', 
+    WEB_APP_URL: 'https://script.google.com/macros/s/AKfycbz0JRvGIuhh8HEoNcaUcqe1g24R2lB1Ge-Wn3HJszYC0CL-qy1FFCgkwkjC7htBWrFYBg/exec', 
     API_KEY: 'nvc2026secretkey',
     ENABLED: true,
     USE_CORS_PROXY: false,

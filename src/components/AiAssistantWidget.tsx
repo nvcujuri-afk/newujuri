@@ -18,6 +18,7 @@ export function AiAssistantWidget({ complaints }: { complaints: Complaint[] }) {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'assistant',
@@ -26,6 +27,17 @@ export function AiAssistantWidget({ complaints }: { complaints: Complaint[] }) {
   ]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const dragStartRef = useRef<{
+    pointerId: number;
+    clientX: number;
+    clientY: number;
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const draggedRef = useRef(false);
+  const widgetRef = useRef<HTMLDivElement | null>(null);
   const contextSummary = useMemo(() => buildComplaintsContextSummary(complaints), [complaints]);
 
   const sendMessage = async (textToSend: string) => {
@@ -51,12 +63,69 @@ export function AiAssistantWidget({ complaints }: { complaints: Complaint[] }) {
   };
 
   return (
-    <div className="no-print fixed bottom-5 right-5 z-50">
+    <div
+      ref={widgetRef}
+      className="no-print fixed bottom-5 right-5 z-50"
+      style={{ transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0)` }}
+    >
       {!open ? (
         <button
           type="button"
-          onClick={() => setOpen(true)}
-          className="flex items-center gap-2 rounded-full bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white shadow-lg transition hover:bg-blue-800"
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            const bounds = widgetRef.current?.getBoundingClientRect();
+            if (!bounds) return;
+            draggedRef.current = false;
+            dragStartRef.current = {
+              pointerId: event.pointerId,
+              clientX: event.clientX,
+              clientY: event.clientY,
+              left: bounds.left,
+              top: bounds.top,
+              width: bounds.width,
+              height: bounds.height,
+            };
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            const start = dragStartRef.current;
+            if (!start || start.pointerId !== event.pointerId) return;
+            const deltaX = event.clientX - start.clientX;
+            const deltaY = event.clientY - start.clientY;
+            if (Math.abs(deltaX) + Math.abs(deltaY) > 4) draggedRef.current = true;
+            if (!draggedRef.current) return;
+
+            const left = Math.min(
+              Math.max(8, start.left + deltaX),
+              Math.max(8, window.innerWidth - start.width - 8)
+            );
+            const top = Math.min(
+              Math.max(8, start.top + deltaY),
+              Math.max(8, window.innerHeight - start.height - 8)
+            );
+            setDragOffset({
+              x: left - (window.innerWidth - 20 - start.width),
+              y: top - (window.innerHeight - 20 - start.height),
+            });
+          }}
+          onPointerUp={(event) => {
+            if (dragStartRef.current?.pointerId === event.pointerId) {
+              dragStartRef.current = null;
+            }
+          }}
+          onPointerCancel={() => {
+            dragStartRef.current = null;
+            draggedRef.current = false;
+          }}
+          onClick={(event) => {
+            if (draggedRef.current) {
+              event.preventDefault();
+              draggedRef.current = false;
+              return;
+            }
+            setOpen(true);
+          }}
+          className="flex touch-none select-none cursor-grab items-center gap-2 rounded-full bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white shadow-lg transition hover:bg-blue-800 active:cursor-grabbing"
         >
           <Sparkles className="h-4 w-4" />
           <span>NVC AI सहायक</span>

@@ -74,11 +74,17 @@ const NepaliCalendarView = lazy(() =>
 const ReportsView = lazy(() =>
   import('./components/CalendarAndReportsView').then((m) => ({ default: m.ReportsView }))
 );
+const BranchReportsView = lazy(() =>
+  import('./components/BranchReportsView').then((m) => ({ default: m.BranchReportsView }))
+);
 const UsersView = lazy(() =>
   import('./components/AdminAndSettingsView').then((m) => ({ default: m.UsersView }))
 );
 const SettingsView = lazy(() =>
   import('./components/AdminAndSettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const AuditLogsView = lazy(() =>
+  import('./components/AdminAndSettingsView').then((m) => ({ default: m.AuditLogsView }))
 );
 
 function mapSheetList<T>(
@@ -126,6 +132,15 @@ export default function App() {
   const [fiscalYear, setFiscalYear] = useState<FiscalYearFilter>('all');
   const [statusPreset, setStatusPreset] = useState<string>('');
   const [agePreset, setAgePreset] = useState<'' | 'overdue_180' | 'critical_365'>('');
+  const [districtPreset, setDistrictPreset] = useState('');
+  const [categoryPreset, setCategoryPreset] = useState('');
+  const [monthPreset, setMonthPreset] = useState('');
+  const [shakhaPreset, setShakhaPreset] = useState('');
+  const [ministryPreset, setMinistryPreset] = useState('');
+  const [dateFromPreset, setDateFromPreset] = useState('');
+  const [dateToPreset, setDateToPreset] = useState('');
+  const [openOnlyPreset, setOpenOnlyPreset] = useState(false);
+  const [monitoringMonthPreset, setMonitoringMonthPreset] = useState('');
   const [statusPresetKey, setStatusPresetKey] = useState<number>(0);
 
   const [loading, setLoading] = useState(false);
@@ -317,6 +332,22 @@ export default function App() {
       // ignore
     }
     notify('सफलतापूर्वक लगआउट भयो।', 'info');
+  };
+
+  const handleTestSheets = async () => {
+    try {
+      const res = await getFromGoogleSheets('getComplaints');
+      if (res.success) {
+        notify('Google Sheets जडान सफल भयो।', 'success');
+      } else {
+        notify(res.message || 'Google Sheets जडान परीक्षण असफल भयो।', 'error');
+      }
+    } catch (error) {
+      notify(
+        error instanceof Error ? error.message : 'Google Sheets जडान परीक्षण असफल भयो।',
+        'error'
+      );
+    }
   };
 
   // Fiscal-year filtered complaints
@@ -729,17 +760,44 @@ export default function App() {
       status?: string;
       district?: string;
       ageFilter?: '' | 'overdue_180' | 'critical_365';
+      category?: string;
+      month?: string;
+      shakha?: string;
+      ministry?: string;
+      dateFrom?: string;
+      dateTo?: string;
+      openOnly?: boolean;
+      monitoringMonth?: string;
+      allFiscalYears?: boolean;
     }
   ) => {
+    setMonitoringMonthPreset(presetFilter?.monitoringMonth ?? '');
     if (presetFilter) {
-      if (presetFilter.status !== undefined) {
-        setStatusPreset(presetFilter.status);
-      }
+      setStatusPreset(presetFilter.status ?? '');
       setAgePreset(presetFilter.ageFilter ?? '');
+      setDistrictPreset(presetFilter.district ?? '');
+      setCategoryPreset(presetFilter.category ?? '');
+      setMonthPreset(presetFilter.month ?? '');
+      setShakhaPreset(presetFilter.shakha ?? '');
+      setMinistryPreset(presetFilter.ministry ?? '');
+      setDateFromPreset(presetFilter.dateFrom ?? '');
+      setDateToPreset(presetFilter.dateTo ?? '');
+      setOpenOnlyPreset(presetFilter.openOnly ?? false);
+      if (presetFilter.dateFrom || presetFilter.dateTo || presetFilter.allFiscalYears) {
+        setFiscalYear('all');
+      }
       setStatusPresetKey((k) => k + 1);
     } else if (tab === 'complaints' && activeTab !== 'complaints') {
       setStatusPreset('');
       setAgePreset('');
+      setDistrictPreset('');
+      setCategoryPreset('');
+      setMonthPreset('');
+      setShakhaPreset('');
+      setMinistryPreset('');
+      setDateFromPreset('');
+      setDateToPreset('');
+      setOpenOnlyPreset(false);
       setStatusPresetKey((k) => k + 1);
     }
     setActiveTab(tab);
@@ -774,6 +832,8 @@ export default function App() {
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onRefresh={() => void loadAllData(user)}
+        onSync={() => void loadAllData(user)}
+        onTestSheets={() => void handleTestSheets()}
         refreshing={loading}
         onLogout={handleLogout}
         notifications={notifications}
@@ -784,6 +844,11 @@ export default function App() {
             <DashboardOverview
               user={user}
               complaints={fiscalFilteredComplaints}
+              allComplaints={complaints}
+              employeeMonitoring={empMonitoring}
+              projects={projects}
+              examiners={examiners}
+              investigations={investigations}
               loading={loading}
               onNavigateTab={handleNavigateTab}
               onViewComplaint={(c) => setQuickViewComplaint(c)}
@@ -797,6 +862,14 @@ export default function App() {
               complaints={fiscalFilteredComplaints}
               initialStatusFilter={statusPreset}
               initialAgeFilter={agePreset}
+              initialDistrictFilter={districtPreset}
+              initialCategoryFilter={categoryPreset}
+              initialMonthFilter={monthPreset}
+              initialShakhaFilter={shakhaPreset}
+              initialMinistryFilter={ministryPreset}
+              initialDateFrom={dateFromPreset}
+              initialDateTo={dateToPreset}
+              initialOpenOnly={openOnlyPreset}
               onCreateNew={() => setActiveTab('new_complaint')}
               onUpdateComplaint={handleUpdateComplaint}
               onTransferComplaint={handleTransferComplaint}
@@ -852,8 +925,10 @@ export default function App() {
 
           {activeTab === 'employee_monitoring' && (
             <EmployeeMonitoringView
+              key={`employee-monitoring-${monitoringMonthPreset}`}
               records={empMonitoring}
               user={user}
+              initialMonthFilter={monitoringMonthPreset}
               onSave={handleSaveEmpMonitoring}
               onDelete={handleDeleteEmpMonitoring}
             />
@@ -892,7 +967,15 @@ export default function App() {
           )}
 
           {activeTab === 'reports' && (
-            <ReportsView complaints={fiscalFilteredComplaints} user={user} />
+            <ReportsView
+              complaints={fiscalFilteredComplaints}
+              user={user}
+              activeUsers={usersList.filter((item) => item.status !== 'inactive').length}
+            />
+          )}
+
+          {activeTab === 'branch_reports' && user.role === 'admin' && (
+            <BranchReportsView complaints={fiscalFilteredComplaints} />
           )}
 
           {activeTab === 'notices' && (
@@ -910,6 +993,10 @@ export default function App() {
               onSaveUser={handleSaveUser}
               onDeleteUser={handleDeleteUser}
             />
+          )}
+
+          {activeTab === 'audit_logs' && user.role === 'admin' && (
+            <AuditLogsView onNotify={notify} />
           )}
 
           {activeTab === 'settings' && (

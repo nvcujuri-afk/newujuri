@@ -24,6 +24,7 @@ const CONFIG = {
     CALENDAR_EVENTS: 'CalendarEvents',
     LABORATORY_TESTS: 'प्रयोगशाला_परीक्षण',
     USERS: 'Users',
+    AUDIT_LOGS: 'AuditLogs',
     CONFIG: 'Config'
   },
   API_KEY: 'nvc2026secretkey',
@@ -300,6 +301,34 @@ function validateApiKey(params) {
 function normalizeKey(k) {
   if (k === undefined || k === null) return '';
   return String(k).trim().toLowerCase();
+}
+
+function reorderSheetColumns(sheet, orderedHeaders) {
+  let lastColumn = sheet.getLastColumn();
+  if (!lastColumn) {
+    sheet.getRange(1, 1, 1, orderedHeaders.length).setValues([orderedHeaders]);
+    lastColumn = orderedHeaders.length;
+  }
+
+  const headers = sheet.getRange(1, 1, 1, lastColumn).getValues()[0];
+  for (let targetIndex = 0; targetIndex < orderedHeaders.length; targetIndex++) {
+    const targetKey = normalizeKey(orderedHeaders[targetIndex]);
+    const sourceIndex = headers.findIndex(
+      (header, index) => index >= targetIndex && normalizeKey(header) === targetKey
+    );
+    if (sourceIndex < 0) {
+      throw new Error('Required sheet header not found: ' + orderedHeaders[targetIndex]);
+    }
+
+    if (sourceIndex !== targetIndex) {
+      sheet.moveColumns(
+        sheet.getRange(1, sourceIndex + 1, sheet.getMaxRows(), 1),
+        targetIndex + 1
+      );
+      const movedHeader = headers.splice(sourceIndex, 1)[0];
+      headers.splice(targetIndex, 0, movedHeader);
+    }
+  }
 }
 
 const ACCESS_DIVISION_BRANCHES = {
@@ -1233,6 +1262,7 @@ function authenticateUser(params) {
     delete userObj.password;
     
     console.log('Authentication successful for user:', userObj.username);
+    appendAuditLog(userObj, 'authenticateUser', 'success', { username: userObj.username });
     return {
       success: true,
       user: userObj,
@@ -1241,6 +1271,7 @@ function authenticateUser(params) {
     };
   } else {
     console.log('Authentication failed for user:', username);
+    appendAuditLog({ username: username, role: 'unknown' }, 'authenticateUser', 'failed', { username: username });
     return { success: false, message: 'Invalid username or password', timestamp: new Date().getTime() };
   }
 }
@@ -1257,6 +1288,103 @@ function verifyUserPassword(username, password) {
     String(user.status || '').trim().toLowerCase() !== 'inactive' &&
     String(user.status || '').trim() !== 'निष्क्रिय' &&
     String(user.password || '').trim() === expectedPassword);
+}
+
+const AUDIT_LOG_HEADERS = [
+  'id', 'timestamp', 'username', 'name', 'role', 'mahashakha', 'shakha', 'action', 'recordId', 'result'
+];
+
+function getAuditLogSheet() {
+  return ensureAuditLogSheet(getSpreadsheet());
+}
+
+function ensureAuditLogSheet(spreadsheet) {
+  if (!spreadsheet) throw new Error('Spreadsheet not found while opening audit log sheet');
+
+  let sheet = spreadsheet.getSheetByName(CONFIG.SHEETS.AUDIT_LOGS);
+  if (!sheet) sheet = spreadsheet.insertSheet(CONFIG.SHEETS.AUDIT_LOGS);
+  if (!sheet) throw new Error('Audit log sheet could not be opened');
+
+  const lastColumn = sheet.getLastColumn();
+  const existingHeaders = lastColumn
+    ? sheet.getRange(1, 1, 1, lastColumn).getValues()[0]
+    : [];
+  const existingKeys = new Set(existingHeaders.map(normalizeKey).filter(Boolean));
+  const missingHeaders = AUDIT_LOG_HEADERS.filter(header => !existingKeys.has(normalizeKey(header)));
+
+  if (!lastColumn) {
+    sheet.getRange(1, 1, 1, AUDIT_LOG_HEADERS.length).setValues([AUDIT_LOG_HEADERS]);
+  } else if (missingHeaders.length) {
+    sheet.getRange(1, lastColumn + 1, 1, missingHeaders.length).setValues([missingHeaders]);
+  }
+
+  sheet.getRange(1, 1, 1, sheet.getLastColumn()).setFontWeight('bold');
+  sheet.setFrozenRows(1);
+  return sheet;
+}
+
+function setupAuditLogSheet() {
+  const ss = getSpreadsheet();
+  if (!ss) {
+    throw new Error('Spreadsheet not found. Open the target spreadsheet and run setupAuditLogSheet() again.');
+  }
+
+  const masterIdResult = setMasterSpreadsheetId(ss.getId());
+  if (!masterIdResult.success) {
+    throw new Error('Could not save MASTER_SPREADSHEET_ID: ' + masterIdResult.message);
+  }
+
+  const sheet = ensureAuditLogSheet(ss);
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  const result = {
+    success: true,
+    spreadsheetId: ss.getId(),
+    sheetName: sheet.getName(),
+    headers: headers
+  };
+  log('AuditLogs setup complete:', JSON.stringify(result));
+  return result;
+}
+
+function appendAuditLog(user, action, result, params) {
+  if (!user || !user.username) return;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = getAuditLogSheet();
+    const recordId = params && (
+      params.id || params.username || params.project_id || params.notification_id ||
+      params['उजुरी दर्ता नं'] || params.complaintRegNo
+    );
+    sheet.appendRow([
+      Utilities.getUuid(),
+      new Date().toISOString(),
+      String(user.username || ''),
+      String(user.name || ''),
+      String(user.role || ''),
+      String(user.mahashakha || ''),
+      String(user.shakha || ''),
+      String(action || ''),
+      String(recordId || ''),
+      String(result || '')
+    ]);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getAuditLogs() {
+  getAuditLogSheet();
+  return getSheetData(CONFIG.SHEETS.AUDIT_LOGS)
+    .reverse()
+    .map(log => Object.assign({}, log, { recordId: log.recordid || '' }));
+}
+
+function clearAuditLogs() {
+  const sheet = getAuditLogSheet();
+  const rowsToDelete = Math.max(0, sheet.getLastRow() - 1);
+  if (rowsToDelete > 0) sheet.deleteRows(2, rowsToDelete);
+  return { success: true, count: rowsToDelete };
 }
 
 function changeOwnPassword(params, sessionUser) {
@@ -1862,11 +1990,18 @@ function doGet(e) {
     const noticeActions = ['getNotices', 'saveNotice', 'updateNotice', 'deleteNotice'];
     const adminOnlyActions = [
       'getUsers', 'saveUser', 'deleteUser', 'ensureMinistryHeader',
-      'installOnlineUjuriFormTrigger', 'deleteComplaint'
+      'installOnlineUjuriFormTrigger', 'getAuditLogs', 'deleteAuditLog', 'clearAuditLogs'
     ];
     if ((adminOnlyActions.includes(action) && sessionUser.role !== 'admin') ||
         (noticeActions.includes(action) && sessionUser.role !== 'admin' && !isAdminPlanningNoticeUser(sessionUser))) {
       return createResponse({ success: false, message: 'Admin access required' }, callback);
+    }
+    if (action === 'deleteComplaint' &&
+        sessionUser.role !== 'admin' && sessionUser.role !== 'shakha') {
+      return createResponse({
+        success: false,
+        message: 'एडमिन वा आफ्नै शाखाका उजुरी मेटाउने अधिकार भएको शाखा प्रयोगकर्ता मात्र यो कार्य गर्न सक्छ'
+      }, callback);
     }
     if (action === 'transferComplaint' &&
         sessionUser.role !== 'admin' && sessionUser.role !== 'shakha') {
@@ -2137,6 +2272,15 @@ function doGet(e) {
         });
         response = { success: true, data: users, count: users.length, timestamp: new Date().getTime() };
         break;
+      case 'getAuditLogs':
+        response = { success: true, data: getAuditLogs() };
+        break;
+      case 'deleteAuditLog':
+        response = deleteFromSheet(CONFIG.SHEETS.AUDIT_LOGS, params.id, 'id');
+        break;
+      case 'clearAuditLogs':
+        response = clearAuditLogs();
+        break;
       case 'ensureMinistryHeader':
         // Add ministry header to Complaints sheet if missing
         response = ensureComplaintsMinistryHeader();
@@ -2355,6 +2499,13 @@ function doGet(e) {
       default:
         response = { success: false, message: `Unknown action: ${action}` };
     }
+    if (
+      sessionUser &&
+      !/^get/.test(action) &&
+      !['deleteAuditLog', 'clearAuditLogs'].includes(action)
+    ) {
+      appendAuditLog(sessionUser, action, response.success ? 'success' : 'failed', params);
+    }
     return createResponse(response, callback);
   } catch (err) {
     log('Error in doGet:', err.toString());
@@ -2371,16 +2522,21 @@ function setupSheets() {
     throw new Error('Spreadsheet not found. Open the target spreadsheet and run setupSheets() again.');
   }
 
-  // Persist master spreadsheet id so triggers always write to the correct file
-  try { setMasterSpreadsheetId(ss.getId()); } catch (e) {}
+  const masterIdResult = setMasterSpreadsheetId(ss.getId());
+  if (!masterIdResult.success) {
+    throw new Error('Could not save MASTER_SPREADSHEET_ID: ' + masterIdResult.message);
+  }
+
+  const auditLogSheet = ensureAuditLogSheet(ss);
+  log('AuditLogs sheet ready in spreadsheet:', ss.getId(), auditLogSheet.getName());
+
   const sheetsConfig = [
     { name: CONFIG.SHEETS.COMPLAINTS, headers: [
-      'उजुरी दर्ता नं','दर्ता मिति','दर्ता मिति नेपाली','उजुरीकर्ताको नाम','विपक्षी','मन्त्रालय/निकाय',
-      'उजुरीको संक्षिप्त विवरण','समितिको निर्णय','अन्तिम निर्णय','अन्तिम निर्णयको प्रकार','निर्णय मिति','कैफियत',
-      'स्थिति','सम्बन्धित शाखा','महाशाखा','उजुरीको माध्यम','शाखामा पठाएको','शाखामा पठाएको मिति',
+      'उजुरी दर्ता नं','दर्ता मिति','दर्ता मिति नेपाली','उजुरीकर्ताको नाम','विपक्षी',
+      'उजुरीको संक्षिप्त विवरण','समितिको निर्णय','अन्तिम निर्णय','अन्तिम निर्णयको प्रकार','निर्णय मिति',
+      'कैफियत','स्थिति','सम्बन्धित शाखा','महाशाखा','उजुरीको माध्यम','शाखामा पठाएको','शाखामा पठाएको मिति',
       'सिर्जना गर्ने','सिर्जना मिति','अपडेट गर्ने','अपडेट मिति','निर्देशन','छानबिनको विवरण','पत्राचार मिति',
-      'कार्यान्वयनको जानकारी प्राप्त मिति',
-      'प्रदेश','जिल्ला','स्थानीय तह','वडा'
+      'कार्यान्वयनको जानकारी प्राप्त मिति','प्रदेश','जिल्ला','स्थानीय तह','वडा','मन्त्रालय/निकाय'
     ]},
     { name: CONFIG.SHEETS.ONLINE_COMPLAINTS, headers: [
       'id','date','complainant','phone','email','province','district','localLevel','ward','ministry','accused','description',
@@ -2400,6 +2556,7 @@ function setupSheets() {
     ] },
     { name: CONFIG.SHEETS.NOTIFICATIONS, headers: ['notification_id','title','message','time','target_shakha','type','sender','read','created_at'] },
     { name: CONFIG.SHEETS.NOTICES, headers: ['ID','Title','Description','Status','PublishDate','UploadedBy','CreatedAt'] },
+    { name: CONFIG.SHEETS.AUDIT_LOGS, headers: AUDIT_LOG_HEADERS },
     { name: CONFIG.SHEETS.LABORATORY_TESTS, headers: getLaboratoryTestHeaders() },
     { name: CONFIG.SHEETS.USERS, headers: ['username','password','name','role','shakha','mahashakha','permissions','status','last_login','created_at'] },
     { name: CONFIG.SHEETS.CONFIG, headers: ['config_key','config_value','description'] }
@@ -2426,6 +2583,10 @@ function setupSheets() {
         sh.getRange(1, 1, 1, cfg.headers.length).setValues([cfg.headers]);
       } else if (missingHeaders.length) {
         sh.getRange(1, lastCol + 1, 1, missingHeaders.length).setValues([missingHeaders]);
+      }
+
+      if (normalizeKey(cfg.name) === normalizeKey(CONFIG.SHEETS.COMPLAINTS)) {
+        reorderSheetColumns(sh, cfg.headers);
       }
 
       const finalCol = sh.getLastColumn();

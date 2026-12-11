@@ -18,6 +18,8 @@ import {
   FINAL_DECISION_TYPES,
   MINISTRIES,
   SHAKHA,
+  canonicalMahashakha,
+  canonicalShakha,
   parentMahashakhaForShakha,
 } from '../data/nepalData';
 import type { Complaint, ComplaintStatus, User } from '../types/nvc';
@@ -28,12 +30,15 @@ import {
   statusLabelNepali,
 } from '../utils/exportUtils';
 import {
+  FISCAL_MONTH_ORDER,
+  NEPALI_MONTHS,
   devanagariToLatin,
   formatBSDateDisplay,
   getComplaintAgeDays,
   latinToDevanagari,
   normalizeDateToBSISO,
 } from '../utils/nepaliCalendar';
+import { classifyComplaintCategory } from '../utils/complaintCategory';
 import { EmptyState, Modal, NepaliDatePicker, StatusLabel } from './ui/Primitives';
 
 interface ComplaintsViewProps {
@@ -41,6 +46,14 @@ interface ComplaintsViewProps {
   complaints: Complaint[];
   initialStatusFilter?: string;
   initialAgeFilter?: '' | 'overdue_180' | 'critical_365';
+  initialDistrictFilter?: string;
+  initialCategoryFilter?: string;
+  initialMonthFilter?: string;
+  initialShakhaFilter?: string;
+  initialMinistryFilter?: string;
+  initialDateFrom?: string;
+  initialDateTo?: string;
+  initialOpenOnly?: boolean;
   onCreateNew: () => void;
   onUpdateComplaint: (id: string, patch: Partial<Complaint>) => Promise<boolean>;
   onTransferComplaint: (id: string, targetShakha: string) => Promise<boolean>;
@@ -53,6 +66,14 @@ export function ComplaintsView({
   complaints,
   initialStatusFilter = '',
   initialAgeFilter = '',
+  initialDistrictFilter = '',
+  initialCategoryFilter = '',
+  initialMonthFilter = '',
+  initialShakhaFilter = '',
+  initialMinistryFilter = '',
+  initialDateFrom = '',
+  initialDateTo = '',
+  initialOpenOnly = false,
   onCreateNew,
   onUpdateComplaint,
   onTransferComplaint,
@@ -65,15 +86,18 @@ export function ComplaintsView({
     initialAgeFilter
   );
   const [sourceFilter, setSourceFilter] = useState('');
-  const [shakhaFilter, setShakhaFilter] = useState('');
-  const [ministryFilter, setMinistryFilter] = useState('');
+  const [shakhaFilter, setShakhaFilter] = useState(initialShakhaFilter);
+  const [ministryFilter, setMinistryFilter] = useState(initialMinistryFilter);
+  const [districtFilter, setDistrictFilter] = useState(initialDistrictFilter);
+  const [categoryFilter, setCategoryFilter] = useState(initialCategoryFilter);
+  const [monthFilter, setMonthFilter] = useState(initialMonthFilter);
   const [finalDecisionFilter, setFinalDecisionFilter] = useState('');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
-  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'pending_first' | 'age_desc'>(
-    initialAgeFilter ? 'age_desc' : 'newest'
-  );
-  const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [dateFrom, setDateFrom] = useState(initialDateFrom);
+  const [dateTo, setDateTo] = useState(initialDateTo);
+  const [openOnly, setOpenOnly] = useState(initialOpenOnly);
+  const [dateBasis, setDateBasis] = useState<'entry' | 'created'>('entry');
+  const [sortDirection, setSortDirection] = useState<'newest' | 'oldest'>('newest');
+  const [filtersExpanded, setFiltersExpanded] = useState(true);
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
@@ -98,6 +122,20 @@ export function ComplaintsView({
   const [printComplaint, setPrintComplaint] = useState<Complaint | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
 
+  const canDeleteComplaint = (complaint: Complaint) => {
+    if (user.role === 'admin') return true;
+    if (user.role !== 'shakha') return false;
+
+    const userBranch = canonicalShakha(user.shakha);
+    if (userBranch && canonicalShakha(complaint.shakha) === userBranch) return true;
+    return (
+      !complaint.shakha &&
+      (!complaint.mahashakha ||
+        canonicalMahashakha(complaint.mahashakha) === canonicalMahashakha(user.mahashakha)) &&
+      complaint.createdBy?.trim().toLowerCase() === user.username.trim().toLowerCase()
+    );
+  };
+
   const filteredComplaints = useMemo(() => {
     const q = devanagariToLatin(searchQuery).trim().toLowerCase();
     const normFrom = normalizeDateToBSISO(dateFrom);
@@ -105,6 +143,7 @@ export function ComplaintsView({
 
     const list = complaints.filter((c) => {
       if (statusFilter && c.status !== statusFilter) return false;
+      if (openOnly && c.status === 'resolved') return false;
       if (ageFilter === 'overdue_180') {
         if (c.status === 'resolved' || getComplaintAgeDays(c) < 180) return false;
       } else if (ageFilter === 'critical_365') {
@@ -113,9 +152,20 @@ export function ComplaintsView({
       if (sourceFilter && c.source !== sourceFilter) return false;
       if (shakhaFilter && c.shakha !== shakhaFilter) return false;
       if (ministryFilter && c.ministry !== ministryFilter) return false;
+      if (districtFilter && c.district !== districtFilter) return false;
+      if (categoryFilter && classifyComplaintCategory(c.description) !== categoryFilter) {
+        return false;
+      }
+      if (monthFilter) {
+        const cDate = normalizeDateToBSISO(c.date || c.dateNepali || c.entryDate || c.createdAt);
+        const month = cDate.split('-')[1];
+        if (month !== monthFilter) return false;
+      }
       if (finalDecisionFilter && c.finalDecision !== finalDecisionFilter) return false;
 
-      const cDate = normalizeDateToBSISO(c.date || c.dateNepali);
+      const cDate = normalizeDateToBSISO(
+        c.date || c.dateNepali || c.entryDate || c.createdAt
+      );
       if (normFrom && (!cDate || cDate < normFrom)) return false;
       if (normTo && (!cDate || cDate > normTo)) return false;
 
@@ -131,17 +181,15 @@ export function ComplaintsView({
     });
 
     list.sort((a, b) => {
-      if (sortBy === 'pending_first') {
-        const rank = (s: string) => (s === 'pending' ? 0 : s === 'progress' ? 1 : 2);
-        const r = rank(a.status) - rank(b.status);
-        if (r !== 0) return r;
-      }
-      if (sortBy === 'age_desc') {
-        return getComplaintAgeDays(b) - getComplaintAgeDays(a);
-      }
-      const da = normalizeDateToBSISO(a.date || a.entryDate || '');
-      const db = normalizeDateToBSISO(b.date || b.entryDate || '');
-      return sortBy === 'oldest' ? da.localeCompare(db) : db.localeCompare(da);
+      const getSortDate = (complaint: Complaint) =>
+        normalizeDateToBSISO(
+          dateBasis === 'entry'
+            ? complaint.date || complaint.dateNepali || ''
+            : complaint.createdAt || complaint.entryDate || ''
+        );
+      const da = getSortDate(a);
+      const db = getSortDate(b);
+      return sortDirection === 'oldest' ? da.localeCompare(db) : db.localeCompare(da);
     });
 
     return list;
@@ -149,14 +197,19 @@ export function ComplaintsView({
     complaints,
     searchQuery,
     statusFilter,
+    openOnly,
     ageFilter,
     sourceFilter,
     shakhaFilter,
     ministryFilter,
+    districtFilter,
+    categoryFilter,
+    monthFilter,
     finalDecisionFilter,
     dateFrom,
     dateTo,
-    sortBy,
+    dateBasis,
+    sortDirection,
   ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredComplaints.length / pageSize));
@@ -258,6 +311,10 @@ export function ComplaintsView({
 
   const handleDeleteConfirm = async () => {
     if (!deleteTarget) return;
+    if (!deletePassword.trim()) {
+      onNotify('आफ्नो पासवर्ड प्रविष्ट गर्नुहोस्।', 'warning');
+      return;
+    }
     const ok = await onDeleteComplaint(deleteTarget.id, deletePassword);
     if (ok) {
       setDeleteTarget(null);
@@ -272,9 +329,13 @@ export function ComplaintsView({
     setSourceFilter('');
     setShakhaFilter('');
     setMinistryFilter('');
+    setDistrictFilter('');
+    setCategoryFilter('');
+    setMonthFilter('');
     setFinalDecisionFilter('');
     setDateFrom('');
     setDateTo('');
+    setOpenOnly(false);
     setPage(1);
   };
 
@@ -285,15 +346,19 @@ export function ComplaintsView({
       sourceFilter ||
       shakhaFilter ||
       ministryFilter ||
+      districtFilter ||
+      categoryFilter ||
+      monthFilter ||
       finalDecisionFilter ||
       dateFrom ||
-      dateTo
+      dateTo ||
+      openOnly
   );
 
   return (
     <div className="space-y-4">
       {/* Action & Search Toolbar */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="relative min-w-[240px] flex-1">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
@@ -305,23 +370,25 @@ export function ComplaintsView({
                 setPage(1);
               }}
               placeholder="दर्ता नं, उजुरकर्ता, विपक्षी, जिल्ला वा विवरण खोज्नुहोस्..."
-              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="w-full rounded-md border border-slate-300 bg-white py-2 pl-9 pr-3 text-xs focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <select
-              value={statusFilter}
+              value={openOnly ? 'open_only' : statusFilter}
               onChange={(e) => {
-                setStatusFilter(e.target.value);
+                setOpenOnly(e.target.value === 'open_only');
+                setStatusFilter(e.target.value === 'open_only' ? '' : e.target.value);
                 setPage(1);
               }}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
+              className="rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
             >
               <option value="">सबै स्थिति</option>
               <option value="pending">काम बाँकी</option>
               <option value="progress">चालु</option>
               <option value="resolved">फछ्रयौट</option>
+              <option value="open_only">फछ्रयौट हुन बाँकी</option>
             </select>
 
             <select
@@ -330,7 +397,7 @@ export function ComplaintsView({
                 setAgeFilter(e.target.value as '' | 'overdue_180' | 'critical_365');
                 setPage(1);
               }}
-              className={`rounded-lg border px-3 py-2 text-xs font-medium ${
+              className={`rounded-md border px-2.5 py-2 text-xs font-medium ${
                 ageFilter
                   ? 'border-amber-500 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200'
                   : 'border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-950'
@@ -342,21 +409,72 @@ export function ComplaintsView({
               <option value="critical_365">१ वर्ष+ नाघेका (बाँकी/चालु)</option>
             </select>
 
+            {user.role !== 'shakha' && (
+              <select
+                value={shakhaFilter}
+                onChange={(e) => {
+                  setShakhaFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
+                aria-label="शाखा अनुसार उजुरी फिल्टर"
+              >
+                <option value="">सबै शाखा</option>
+                {ACTIVE_SHAKHA_CODES.map((code) => (
+                  <option key={code} value={SHAKHA[code]}>
+                    {SHAKHA[code]}
+                  </option>
+                ))}
+              </select>
+            )}
+
             <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
+              value={monthFilter}
+              onChange={(e) => {
+                setMonthFilter(e.target.value);
+                setPage(1);
+              }}
+              className="rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
+              aria-label="मासिक फिल्टर"
             >
-              <option value="newest">पछिल्लो पहिले</option>
-              <option value="oldest">पुरानो पहिले</option>
-              <option value="pending_first">बाँकी उजुरी पहिले</option>
-              <option value="age_desc">उमेर (पुरानो अवधि) अनुसार</option>
+              <option value="">सबै महिना</option>
+              {FISCAL_MONTH_ORDER.map((month) => (
+                <option key={month} value={String(month)}>
+                  {NEPALI_MONTHS[month - 1]}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={dateBasis}
+              onChange={(e) => {
+                setDateBasis(e.target.value as 'entry' | 'created');
+                setPage(1);
+              }}
+              className="rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
+              aria-label="मिति आधार"
+            >
+              <option value="entry">दर्ता मिति</option>
+              <option value="created">सिर्जना मिति</option>
+            </select>
+
+            <select
+              value={sortDirection}
+              onChange={(e) => {
+                setSortDirection(e.target.value as 'newest' | 'oldest');
+                setPage(1);
+              }}
+              className="rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
+              aria-label="मिति क्रम"
+            >
+              <option value="newest">नयाँदेखि पुरानो</option>
+              <option value="oldest">पुरानोदेखि नयाँ</option>
             </select>
 
             <button
               type="button"
               onClick={() => setFiltersExpanded((v) => !v)}
-              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium ${
+              className={`flex items-center gap-1.5 rounded-md border px-2.5 py-2 text-xs font-medium ${
                 filtersExpanded
                   ? 'border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
                   : 'border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800'
@@ -369,7 +487,7 @@ export function ComplaintsView({
             <button
               type="button"
               onClick={() => exportComplaintsToExcel(filteredComplaints)}
-              className="flex items-center gap-1.5 rounded-lg border border-emerald-600 px-3 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-50 dark:border-emerald-700 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+              className="flex items-center gap-1.5 rounded-md border border-emerald-600 px-2.5 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-50 dark:border-emerald-700 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
             >
               <Download className="h-3.5 w-3.5" />
               <span>Excel</span>
@@ -378,7 +496,7 @@ export function ComplaintsView({
             <button
               type="button"
               onClick={onCreateNew}
-              className="flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
+              className="flex items-center gap-1.5 rounded-md bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>नयाँ उजुरी</span>
@@ -387,7 +505,21 @@ export function ComplaintsView({
         </div>
 
         {filtersExpanded && (
-          <div className="mt-4 grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-5 dark:border-slate-800">
+          <div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-800">
+            <div className="mb-3 flex items-center justify-between">
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <Filter className="h-3.5 w-3.5" />
+                फिल्टरहरू
+              </p>
+              <button
+                type="button"
+                onClick={() => setFiltersExpanded(false)}
+                className="text-[11px] text-slate-500 hover:text-slate-800 dark:text-slate-400"
+              >
+                बन्द गर्नुहोस्
+              </button>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <div>
               <label className="mb-1 block text-[11px] font-medium text-slate-500">माध्यम</label>
               <select
@@ -407,27 +539,6 @@ export function ComplaintsView({
               </select>
             </div>
 
-            {user.role !== 'shakha' && (
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-500">शाखा</label>
-                <select
-                  value={shakhaFilter}
-                  onChange={(e) => {
-                    setShakhaFilter(e.target.value);
-                    setPage(1);
-                  }}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-                >
-                  <option value="">सबै शाखा</option>
-                  {ACTIVE_SHAKHA_CODES.map((code) => (
-                    <option key={code} value={SHAKHA[code]}>
-                      {SHAKHA[code]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
             <div>
               <label className="mb-1 block text-[11px] font-medium text-slate-500">मन्त्रालय / निकाय</label>
               <select
@@ -445,6 +556,19 @@ export function ComplaintsView({
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500">जिल्ला</label>
+              <input
+                value={districtFilter}
+                onChange={(e) => {
+                  setDistrictFilter(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="जिल्ला नाम"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
             </div>
 
             <div>
@@ -476,6 +600,7 @@ export function ComplaintsView({
                 <NepaliDatePicker value={dateTo} onChange={setDateTo} placeholder="२०८३-०६-३०" />
               </div>
             </div>
+            </div>
           </div>
         )}
 
@@ -486,6 +611,20 @@ export function ComplaintsView({
               <span className="text-slate-500 tabular-nums">
                 फेला परेका: <strong>{latinToDevanagari(filteredComplaints.length)}</strong> उजुरी
               </span>
+              {categoryFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategoryFilter('');
+                    setPage(1);
+                  }}
+                  className="inline-flex items-center gap-1 rounded bg-blue-50 px-2 py-1 text-blue-800 hover:bg-blue-100 dark:bg-blue-950/50 dark:text-blue-200 dark:hover:bg-blue-900/60"
+                  aria-label={`वर्गीकरण ${categoryFilter} हटाउनुहोस्`}
+                >
+                  <span>वर्गीकरण: {categoryFilter}</span>
+                  <X className="h-3 w-3" />
+                </button>
+              )}
               {hasFilters && (
                 <button
                   type="button"
@@ -545,12 +684,12 @@ export function ComplaintsView({
           onAction={hasFilters ? clearAllFilters : onCreateNew}
         />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-left text-[11px]">
               <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
                 <tr>
-                  <th className="w-9 px-3 py-3">
+                  <th className="w-9 px-2 py-2">
                     <input
                       type="checkbox"
                       checked={
@@ -560,12 +699,12 @@ export function ComplaintsView({
                       aria-label="सबै छान्नुहोस्"
                     />
                   </th>
-                  <th className="px-3 py-3 font-semibold">दर्ता नं / मिति</th>
-                  <th className="px-3 py-3 font-semibold">उजुरकर्ता र विपक्षी</th>
-                  <th className="px-3 py-3 font-semibold">विवरण र स्थान</th>
-                  <th className="px-3 py-3 font-semibold">शाखा / माध्यम</th>
-                  <th className="px-3 py-3 font-semibold">स्थिति / अवधि</th>
-                  <th className="px-3 py-3 text-right font-semibold">कार्य</th>
+                  <th className="px-2 py-2 font-semibold">दर्ता नं / मिति</th>
+                  <th className="px-2 py-2 font-semibold">उजुरकर्ता र विपक्षी</th>
+                  <th className="px-2 py-2 font-semibold">विवरण र स्थान</th>
+                  <th className="px-2 py-2 font-semibold">शाखा / माध्यम</th>
+                  <th className="px-2 py-2 font-semibold">स्थिति / अवधि</th>
+                  <th className="px-2 py-2 text-right font-semibold">कार्य</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -582,7 +721,7 @@ export function ComplaintsView({
                       key={c.id}
                       className={`${rowTint} hover:bg-slate-50 dark:hover:bg-slate-800/40`}
                     >
-                      <td className="px-3 py-3 align-top">
+                      <td className="px-2 py-2 align-top">
                         <input
                           type="checkbox"
                           checked={selectedIds.includes(c.id)}
@@ -590,7 +729,7 @@ export function ComplaintsView({
                           aria-label={`चयन ${c.id}`}
                         />
                       </td>
-                      <td className="px-3 py-3 align-top whitespace-nowrap">
+                      <td className="px-2 py-2 align-top whitespace-nowrap">
                         <p className="font-mono font-semibold text-slate-900 tabular-nums dark:text-white">
                           {c.id}
                         </p>
@@ -598,7 +737,7 @@ export function ComplaintsView({
                           {formatBSDateDisplay(c.date)}
                         </p>
                       </td>
-                      <td className="max-w-[200px] px-3 py-3 align-top">
+                      <td className="max-w-[200px] px-2 py-2 align-top">
                         <p className="truncate font-medium text-slate-900 dark:text-slate-100">
                           {c.complainant || '-'}
                         </p>
@@ -606,7 +745,7 @@ export function ComplaintsView({
                           विपक्षी: {c.accused || '-'}
                         </p>
                       </td>
-                      <td className="max-w-sm px-3 py-3 align-top">
+                      <td className="max-w-sm px-2 py-2 align-top">
                         <p className="line-clamp-2 text-slate-700 dark:text-slate-300">
                           {c.description || '-'}
                         </p>
@@ -616,7 +755,7 @@ export function ComplaintsView({
                           </p>
                         )}
                       </td>
-                      <td className="max-w-[180px] px-3 py-3 align-top">
+                      <td className="max-w-[180px] px-2 py-2 align-top">
                         <p className="truncate font-medium text-slate-700 dark:text-slate-200">
                           {c.shakha || '-'}
                         </p>
@@ -624,7 +763,7 @@ export function ComplaintsView({
                           {sourceLabelNepali(c.source)}
                         </p>
                       </td>
-                      <td className="px-3 py-3 align-top whitespace-nowrap">
+                      <td className="px-2 py-2 align-top whitespace-nowrap">
                         <StatusLabel status={c.status} />
                         {ageDays > 0 && (
                           <p
@@ -640,7 +779,7 @@ export function ComplaintsView({
                           </p>
                         )}
                       </td>
-                      <td className="px-3 py-3 align-top text-right whitespace-nowrap">
+                      <td className="px-2 py-2 align-top text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
@@ -658,14 +797,18 @@ export function ComplaintsView({
                           >
                             <Edit3 className="h-3.5 w-3.5" />
                           </button>
-                          {(user.role === 'admin' || user.role === 'shakha') && (
+                          {canDeleteComplaint(c) && (
                             <button
                               type="button"
-                              onClick={() => setTransferTarget([c.id])}
-                              className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-indigo-700 dark:hover:bg-slate-800"
-                              title="शाखा ट्रान्सफर"
+                              onClick={() => {
+                                setDeleteTarget(c);
+                                setDeletePassword('');
+                              }}
+                              className="rounded p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/50"
+                              title="उजुरी मेटाउनुहोस्"
+                              aria-label={`${c.id} उजुरी मेटाउनुहोस्`}
                             >
-                              <ArrowRightLeft className="h-3.5 w-3.5" />
+                              <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           )}
                           <button
@@ -676,16 +819,6 @@ export function ComplaintsView({
                           >
                             <Printer className="h-3.5 w-3.5" />
                           </button>
-                          {user.role === 'admin' && (
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget(c)}
-                              className="rounded p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/50"
-                              title="मेटाउनुहोस्"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
                         </div>
                       </td>
                     </tr>
@@ -1061,7 +1194,10 @@ export function ComplaintsView({
           <>
             <button
               type="button"
-              onClick={() => setDeleteTarget(null)}
+              onClick={() => {
+                setDeleteTarget(null);
+                setDeletePassword('');
+              }}
               className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700"
             >
               रद्द
@@ -1069,7 +1205,8 @@ export function ComplaintsView({
             <button
               type="button"
               onClick={handleDeleteConfirm}
-              className="rounded-lg bg-red-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-red-800"
+              disabled={!deletePassword.trim()}
+              className="rounded-lg bg-red-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               स्थायी रूपमा मेटाउनुहोस्
             </button>
@@ -1078,13 +1215,14 @@ export function ComplaintsView({
       >
         <div className="space-y-3 text-xs">
           <p className="text-slate-600 dark:text-slate-300">
-            यो कार्य पूर्ववत गर्न सकिँदैन। पुष्टि गर्न आफ्नो प्रशासक पासवर्ड प्रविष्ट गर्नुहोस्।
+            यो कार्य पूर्ववत गर्न सकिँदैन। पुष्टि गर्न आफ्नो पासवर्ड प्रविष्ट गर्नुहोस्।
           </p>
           <input
             type="password"
             value={deletePassword}
             onChange={(e) => setDeletePassword(e.target.value)}
-            placeholder="प्रशासक पासवर्ड"
+            placeholder="आफ्नो पासवर्ड"
+            autoComplete="current-password"
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
           />
         </div>

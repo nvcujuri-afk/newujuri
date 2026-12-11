@@ -220,6 +220,19 @@ export interface NotificationItem {
   created_at?: string;
 }
 
+export interface AuditLog {
+  id: string;
+  timestamp: string;
+  username: string;
+  name?: string;
+  role?: string;
+  mahashakha?: string;
+  shakha?: string;
+  action: string;
+  recordId?: string;
+  result: string;
+}
+
 export interface SuggestedLaw {
   name: string;
   section?: string;
@@ -253,6 +266,8 @@ export type NavTabId =
   | 'hotspot_map'
   | 'calendar'
   | 'reports'
+  | 'branch_reports'
+  | 'audit_logs'
   | 'notices'
   | 'users'
   | 'settings';

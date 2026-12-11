@@ -1,5 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarDays, ChevronLeft, ChevronRight, Download, FileText, Plus, Printer } from 'lucide-react';
+import {
+  BarChart3,
+  CalendarDays,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  FileText,
+  Plus,
+  Printer,
+  TrendingUp,
+  Users,
+} from 'lucide-react';
 import { MAHASHAKHA_STRUCTURE } from '../data/nepalData';
 import type { CalendarEvent, Complaint, User } from '../types/nvc';
 import { exportComplaintsToExcel, statusLabelNepali } from '../utils/exportUtils';
@@ -332,9 +344,11 @@ export function NepaliCalendarView({
 export function ReportsView({
   complaints,
   user,
+  activeUsers,
 }: {
   complaints: Complaint[];
   user: User;
+  activeUsers: number;
 }) {
   const todayBs = getCurrentNepaliDate();
   const [initY, initM] = todayBs.split('-').map(Number);
@@ -346,6 +360,50 @@ export function ReportsView({
   const [filterShakha, setFilterShakha] = useState('all');
   const [filterStatus, setFilterStatus] = useState('all');
 
+  const shakhas = useMemo(() => {
+    const s = new Set<string>();
+    complaints.forEach((c) => c.shakha && s.add(c.shakha));
+    return Array.from(s);
+  }, [complaints]);
+
+  const overview = useMemo(() => {
+    const total = complaints.length;
+    const resolved = complaints.filter((complaint) => complaint.status === 'resolved').length;
+    const monthly = NEPALI_MONTHS.map((label, index) => {
+      const month = index + 1;
+      const monthComplaints = complaints.filter((complaint) => {
+        const date = normalizeDateToBSISO(
+          complaint.date || complaint.dateNepali || complaint.entryDate || complaint.createdAt
+        );
+        const [year, monthNumber] = date.split('-').map(Number);
+        return year === reportYear && monthNumber === month;
+      });
+      return { label, total: monthComplaints.length };
+    });
+    const branchResolution = shakhas
+      .map((shakha) => {
+        const branchComplaints = complaints.filter((complaint) => complaint.shakha === shakha);
+        const branchResolved = branchComplaints.filter(
+          (complaint) => complaint.status === 'resolved'
+        ).length;
+        return {
+          name: shakha,
+          rate: branchComplaints.length
+            ? Math.round((branchResolved / branchComplaints.length) * 100)
+            : 0,
+        };
+      })
+      .sort((a, b) => b.rate - a.rate);
+    return {
+      total,
+      resolved,
+      resolutionRate: total ? Math.round((resolved / total) * 100) : 0,
+      monthly,
+      branchResolution,
+      maxMonthly: Math.max(1, ...monthly.map((item) => item.total)),
+    };
+  }, [complaints, reportYear, shakhas]);
+
   const customFiltered = useMemo(() => {
     return complaints.filter((c) => {
       if (filterShakha !== 'all' && c.shakha !== filterShakha) return false;
@@ -353,12 +411,6 @@ export function ReportsView({
       return true;
     });
   }, [complaints, filterShakha, filterStatus]);
-
-  const shakhas = useMemo(() => {
-    const s = new Set<string>();
-    complaints.forEach((c) => c.shakha && s.add(c.shakha));
-    return Array.from(s);
-  }, [complaints]);
 
   // Monthly NVC report computation matching legacy _renderMonthlyComplaintReport
   const monthlyData = useMemo(() => {
@@ -497,15 +549,101 @@ export function ReportsView({
 
   return (
     <div className="space-y-4">
+      <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">प्रणाली विश्लेषण रिपोर्टहरू</h2>
+            <p className="mt-0.5 text-[11px] text-slate-500">प्रणालीका उजुरी तथा कार्यसम्पादनको सारांश</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="no-print inline-flex items-center gap-1.5 rounded-md bg-blue-800 px-3 py-2 text-xs font-medium text-white hover:bg-blue-900"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            पूर्ण प्रणाली रिपोर्ट डाउनलोड गर्नुहोस्
+          </button>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            { label: 'कुल उजुरीहरू', value: latinToDevanagari(overview.total), icon: TrendingUp },
+            { label: 'फछ्रयौट दर', value: `${latinToDevanagari(overview.resolutionRate)}%`, icon: CheckCircle2 },
+            { label: 'फछ्रयौट भएका उजुरी', value: latinToDevanagari(overview.resolved), icon: BarChart3 },
+            { label: 'सक्रिय प्रयोगकर्ता', value: latinToDevanagari(activeUsers), icon: Users },
+          ].map((stat) => {
+            const Icon = stat.icon;
+            return (
+              <div key={stat.label} className="rounded-lg border border-slate-200 p-4 shadow-sm dark:border-slate-800">
+                <Icon className="h-5 w-5 text-blue-800 dark:text-blue-400" />
+                <p className="mt-3 text-2xl font-bold text-blue-900 tabular-nums dark:text-blue-300">{stat.value}</p>
+                <p className="mt-1 text-xs text-slate-500">{stat.label}</p>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="mt-4 grid gap-4 xl:grid-cols-2">
+          <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+            <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+              {latinToDevanagari(reportYear)} सालमा दर्ता भएका उजुरी
+            </h3>
+            <div className="mt-4 grid h-48 grid-cols-12 items-end gap-2 border-b border-slate-200 px-1 dark:border-slate-800">
+              {overview.monthly.map((month) => (
+                <div key={month.label} className="flex h-full flex-col items-center justify-end gap-1">
+                  <span className="text-[9px] tabular-nums text-slate-500">
+                    {month.total ? latinToDevanagari(month.total) : ''}
+                  </span>
+                  <div
+                    className="w-full min-w-2 rounded-t bg-blue-700/80"
+                    style={{
+                      height: `${Math.max(month.total ? 5 : 1, (month.total / overview.maxMonthly) * 82)}%`,
+                    }}
+                    title={`${month.label}: ${latinToDevanagari(month.total)} उजुरी`}
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="mt-1 grid grid-cols-12 gap-2 text-center text-[9px] text-slate-500">
+              {overview.monthly.map((month) => (
+                <span key={month.label} className="truncate">{month.label}</span>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+            <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">शाखा अनुसार फछ्रयौट दर</h3>
+            <div className="mt-4 max-h-56 space-y-3 overflow-y-auto">
+              {overview.branchResolution.map((branch) => (
+                <div key={branch.name}>
+                  <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+                    <span className="truncate text-slate-600 dark:text-slate-300">{branch.name}</span>
+                    <span className="shrink-0 font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+                      {latinToDevanagari(branch.rate)}%
+                    </span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                    <div className="h-full rounded-full bg-emerald-600" style={{ width: `${branch.rate}%` }} />
+                  </div>
+                </div>
+              ))}
+              {overview.branchResolution.length === 0 && (
+                <p className="py-8 text-center text-xs text-slate-500">शाखागत उजुरी विवरण उपलब्ध छैन।</p>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Formal Monthly Report Card */}
       <div className="no-print rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              औपचारिक मासिक उजुरी प्रतिवेदन (A4 Landscape ढाँचा)
+              मासिक उजुरी प्रतिवेदन
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              राष्ट्रिय सतर्कता केन्द्रको आधिकारिक ५-खण्डीय मासिक प्रतिवेदन तयार र प्रिन्ट गर्नुहोस्
+              प्रतिवेदन तयार र प्रिन्ट गर्नुहोस्
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

@@ -26,7 +26,7 @@ import { getCurrentNepaliDate, normalizeDateToBSISO } from '../utils/nepaliCalen
 
 export const SHEETS_CONFIG = {
   WEB_APP_URL:
-    'https://script.google.com/macros/s/AKfycbxbtIFUseeYYCTkQvDMIfSL5pni3tAOW0c9fbZ3mhIZA_TgnZg-eIt3iEehaPdWXgPs/exec',
+    'https://script.google.com/macros/s/AKfycbz0JRvGIuhh8HEoNcaUcqe1g24R2lB1Ge-Wn3HJszYC0CL-qy1FFCgkwkjC7htBWrFYBg/exec',
   API_KEY: 'nvc2026secretkey',
   TIMEOUT: 45000,
 };

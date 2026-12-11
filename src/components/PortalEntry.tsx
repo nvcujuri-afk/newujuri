@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   Building2,
   ChevronRight,
-  FilePlus2,
   Lock,
   Megaphone,
   Moon,
@@ -14,17 +13,14 @@ import {
   ACTIVE_SHAKHA_CODES,
   MAHASHAKHA,
   MAHASHAKHA_STRUCTURE,
-  MINISTRIES,
-  PROVINCES,
-  DISTRICTS_BY_PROVINCE,
   SHAKHA,
   canonicalMahashakha,
   canonicalShakha,
   parentMahashakhaForShakha,
 } from '../data/nepalData';
 import type { Notice, User } from '../types/nvc';
-import { getFromGoogleSheets, postToGoogleSheets } from '../services/sheetsApi';
-import { getCurrentNepaliDate, latinToDevanagari } from '../utils/nepaliCalendar';
+import { getFromGoogleSheets } from '../services/sheetsApi';
+import { latinToDevanagari } from '../utils/nepaliCalendar';
 import { Modal } from './ui/Primitives';
 
 interface PortalEntryProps {
@@ -50,20 +46,6 @@ export function PortalEntry({
   const [submitting, setSubmitting] = useState(false);
 
   const [noticeModalOpen, setNoticeModalOpen] = useState(false);
-  const [onlineModalOpen, setOnlineModalOpen] = useState(false);
-  const [onlineSubmitting, setOnlineSubmitting] = useState(false);
-
-  const [onlineForm, setOnlineForm] = useState({
-    complainant: '',
-    phone: '',
-    email: '',
-    province: '',
-    district: '',
-    ministry: '',
-    accused: '',
-    description: '',
-    remarks: '',
-  });
 
   const activeNotices = notices.filter((n) => n.status === 'active');
 
@@ -115,47 +97,6 @@ export function PortalEntry({
     }
   };
 
-  const handleOnlineSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onlineForm.complainant.trim() || !onlineForm.description.trim()) {
-      onNotify('उजुरीकर्ताको नाम र उजुरीको विवरण अनिवार्य छ।', 'warning');
-      return;
-    }
-    setOnlineSubmitting(true);
-    try {
-      const res = await postToGoogleSheets('saveOnlineComplaint', {
-        ...onlineForm,
-        date: getCurrentNepaliDate(),
-      });
-      if (res.success) {
-        onNotify(`तपाईंको अनलाइन उजुरी सफलतापूर्वक दर्ता भयो (दर्ता नं: ${res.id || 'OC'})।`, 'success');
-        setOnlineForm({
-          complainant: '',
-          phone: '',
-          email: '',
-          province: '',
-          district: '',
-          ministry: '',
-          accused: '',
-          description: '',
-          remarks: '',
-        });
-        setOnlineModalOpen(false);
-      } else {
-        onNotify(res.message || 'अनलाइन उजुरी दर्ता गर्न सकिएन।', 'error');
-      }
-    } finally {
-      setOnlineSubmitting(false);
-    }
-  };
-
-  const selectedProvinceId = Object.entries(PROVINCES).find(
-    ([, name]) => name === onlineForm.province
-  )?.[0];
-  const provinceDistricts = selectedProvinceId
-    ? DISTRICTS_BY_PROVINCE[Number(selectedProvinceId)] || []
-    : [];
-
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Top Institutional Header */}
@@ -169,7 +110,7 @@ export function PortalEntry({
             />
             <div>
               <p className="text-xs font-medium text-red-700 dark:text-red-400">
-                नेपाल सरकार · प्रधानमन्त्री तथा मन्त्रिपरिषद्को कार्यालय मातहत
+                नेपाल सरकार
               </p>
               <h1 className="text-base font-bold tracking-tight text-slate-900 sm:text-lg dark:text-white">
                 राष्ट्रिय सतर्कता केन्द्र — उजुरी व्यवस्थापन प्रणाली
@@ -188,14 +129,6 @@ export function PortalEntry({
                 <span>सूचना ({latinToDevanagari(activeNotices.length)})</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setOnlineModalOpen(true)}
-              className="flex items-center gap-1.5 rounded-lg bg-red-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-800 whitespace-nowrap"
-            >
-              <FilePlus2 className="h-3.5 w-3.5" />
-              <span>अनलाइन उजुरी दर्ता</span>
-            </button>
             <button
               type="button"
               onClick={onToggleTheme}
@@ -227,8 +160,7 @@ export function PortalEntry({
                 एकीकृत उजुरी, प्राविधिक परीक्षण तथा अनुगमन ड्यासबोर्ड
               </h2>
               <p className="mt-2 max-w-xl text-xs leading-relaxed text-slate-200 sm:text-sm">
-                केन्द्रका तीन महाशाखा र १३ सक्रिय शाखामार्फत उजुरी दर्ता, हेल्लो सरकार/हटलाइन समन्वय,
-                आयोजना प्राविधिक परीक्षण, प्रयोगशाला नमूना जाँच र कार्यालय अनुगमन एउटै प्रणालीबाट व्यवस्थापन गर्नुहोस्।
+                उजुरी, हेल्लो सरकार/हटलाइन, प्राविधिक परीक्षण, प्रयोगशाला परीक्षण, छानविन अन्वेषण र कार्यालय अनुगमन
               </p>
             </div>
           </div>
@@ -301,9 +233,6 @@ export function PortalEntry({
               </div>
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">प्रणाली लगइन</h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  अधिकृत Google Sheets खाताबाट लगइन गर्नुहोस्
-                </p>
               </div>
             </div>
 
@@ -471,129 +400,6 @@ export function PortalEntry({
         </div>
       </Modal>
 
-      {/* Public Online Complaint Modal */}
-      <Modal
-        open={onlineModalOpen}
-        onClose={() => setOnlineModalOpen(false)}
-        title="सार्वजनिक अनलाइन उजुरी दर्ता फारम"
-        subtitle="राष्ट्रिय सतर्कता केन्द्रमा सिधै अनलाइन उजुरी पेश गर्नुहोस्"
-      >
-        <form onSubmit={handleOnlineSubmit} className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-medium">उजुरीकर्ताको नाम *</label>
-              <input
-                type="text"
-                required
-                value={onlineForm.complainant}
-                onChange={(e) => setOnlineForm((p) => ({ ...p, complainant: e.target.value }))}
-                placeholder="नाम वा गोप्य"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium">सम्पर्क नम्बर</label>
-              <input
-                type="text"
-                value={onlineForm.phone}
-                onChange={(e) => setOnlineForm((p) => ({ ...p, phone: e.target.value }))}
-                placeholder="९८XXXXXXXX"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums dark:border-slate-700 dark:bg-slate-950"
-              />
-            </div>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium">प्रदेश</label>
-              <select
-                value={onlineForm.province}
-                onChange={(e) =>
-                  setOnlineForm((p) => ({ ...p, province: e.target.value, district: '' }))
-                }
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-              >
-                <option value="">छान्नुहोस्</option>
-                {Object.values(PROVINCES).map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium">जिल्ला</label>
-              <select
-                value={onlineForm.district}
-                onChange={(e) => setOnlineForm((p) => ({ ...p, district: e.target.value }))}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-              >
-                <option value="">छान्नुहोस्</option>
-                {provinceDistricts.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium">मन्त्रालय/निकाय</label>
-              <select
-                value={onlineForm.ministry}
-                onChange={(e) => setOnlineForm((p) => ({ ...p, ministry: e.target.value }))}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-              >
-                <option value="">छान्नुहोस्</option>
-                {MINISTRIES.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium">विपक्षी / सम्बन्धित कार्यालय</label>
-            <input
-              type="text"
-              value={onlineForm.accused}
-              onChange={(e) => setOnlineForm((p) => ({ ...p, accused: e.target.value }))}
-              placeholder="कार्यालय, निकाय वा व्यक्तिको विवरण"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium">उजुरीको विस्तृत विवरण *</label>
-            <textarea
-              rows={4}
-              required
-              value={onlineForm.description}
-              onChange={(e) => setOnlineForm((p) => ({ ...p, description: e.target.value }))}
-              placeholder="घटना, मिति, स्थान र अनियमितताको स्पष्ट विवरण लेख्नुहोस्..."
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setOnlineModalOpen(false)}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium dark:border-slate-700"
-            >
-              रद्द गर्नुहोस्
-            </button>
-            <button
-              type="submit"
-              disabled={onlineSubmitting}
-              className="rounded-lg bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-60"
-            >
-              {onlineSubmitting ? 'दर्ता हुँदैछ...' : 'उजुरी पठाउनुहोस्'}
-            </button>
-          </div>
-        </form>
-      </Modal>
     </div>
   );
 }
