@@ -568,8 +568,8 @@ export function ReportsView({
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {[
             { label: 'कुल उजुरीहरू', value: latinToDevanagari(overview.total), icon: TrendingUp },
-            { label: 'फछ्रयौट दर', value: `${latinToDevanagari(overview.resolutionRate)}%`, icon: CheckCircle2 },
-            { label: 'फछ्रयौट भएका उजुरी', value: latinToDevanagari(overview.resolved), icon: BarChart3 },
+            { label: 'फर्छ्यौट दर', value: `${latinToDevanagari(overview.resolutionRate)}%`, icon: CheckCircle2 },
+            { label: 'फर्छ्यौट भएका उजुरी', value: latinToDevanagari(overview.resolved), icon: BarChart3 },
             { label: 'सक्रिय प्रयोगकर्ता', value: latinToDevanagari(activeUsers), icon: Users },
           ].map((stat) => {
             const Icon = stat.icon;
@@ -612,7 +612,7 @@ export function ReportsView({
           </div>
 
           <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
-            <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">शाखा अनुसार फछ्रयौट दर</h3>
+            <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">शाखा अनुसार फर्छ्यौट दर</h3>
             <div className="mt-4 max-h-56 space-y-3 overflow-y-auto">
               {overview.branchResolution.map((branch) => (
                 <div key={branch.name}>
@@ -714,7 +714,7 @@ export function ReportsView({
               <option value="all">सबै अवस्था</option>
               <option value="pending">काम बाँकी</option>
               <option value="progress">चालु</option>
-              <option value="resolved">फछ्रयौट</option>
+              <option value="resolved">फर्छ्यौट</option>
             </select>
             <button
               type="button"
@@ -852,8 +852,8 @@ function FormalMonthlyReportDocument({
                 <th className="border border-slate-400 p-1" rowSpan={2}>निकाय / मन्त्रालय</th>
                 <th className="border border-slate-400 p-1" rowSpan={2}>शाखा</th>
                 <th className="border border-slate-400 p-1" colSpan={5}>उजुरीको सङ्ख्या</th>
-                <th className="border border-slate-400 p-1" colSpan={4}>फछ्रयौट स्थिति</th>
-                <th className="border border-slate-400 p-1" colSpan={6}>फछ्रयौट प्रकार / कार्यान्वयन</th>
+                <th className="border border-slate-400 p-1" colSpan={4}>फर्छ्यौट स्थिति</th>
+                <th className="border border-slate-400 p-1" colSpan={6}>फर्छ्यौट प्रकार / कार्यान्वयन</th>
               </tr>
               <tr>
                 <th className="border border-slate-400 p-1">अ.ल्या.</th>
@@ -861,9 +861,9 @@ function FormalMonthlyReportDocument({
                 <th className="border border-slate-400 p-1">यस महिना</th>
                 <th className="border border-slate-400 p-1">चालु आ.व.</th>
                 <th className="border border-slate-400 p-1">जम्मा</th>
-                <th className="border border-slate-400 p-1">अघिल्लो फछ्रयौट</th>
-                <th className="border border-slate-400 p-1">यस महिना फछ्रयौट</th>
-                <th className="border border-slate-400 p-1">जम्मा फछ्रयौट</th>
+                <th className="border border-slate-400 p-1">अघिल्लो फर्छ्यौट</th>
+                <th className="border border-slate-400 p-1">यस महिना फर्छ्यौट</th>
+                <th className="border border-slate-400 p-1">जम्मा फर्छ्यौट</th>
                 <th className="border border-slate-400 p-1">बाँकी</th>
                 <th className="border border-slate-400 p-1">सतर्क</th>
                 <th className="border border-slate-400 p-1">सुझाव जम्मा</th>

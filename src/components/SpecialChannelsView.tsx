@@ -191,7 +191,7 @@ export function SpecialChannelsView({
             <option value="">सबै स्थिति</option>
             <option value="pending">काम बाँकी</option>
             <option value="progress">चालु</option>
-            <option value="resolved">फछ्रयौट</option>
+            <option value="resolved">फर्छ्यौट</option>
           </select>
 
           <button

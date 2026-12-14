@@ -131,11 +131,11 @@ function normalizeStatusLabel(raw) {
   var low = s.toLowerCase();
   if (low === 'pending') return 'काम बाँकी';
   if (low === 'progress') return 'चालु';
-  if (low === 'resolved') return 'फछ्रयौट';
+  if (low === 'resolved') return 'फर्छ्यौट';
   // If already Nepali label, keep it
   if (s === 'काम बाँकी' || s === 'काम बाकी' || s === 'बाँकी' || s === 'बाकी') return 'काम बाँकी';
   if (s === 'चालु' || s === 'चालू') return 'चालु';
-  if (s === 'फछ्रयौट' || s === 'फछ्र्यौट' || s === 'फछर्यौट' || s === 'फछर्यौट') return 'फछ्रयौट';
+  if (s === 'फर्छ्यौट' || s === 'फछ्र्यौट' || s === 'फछर्यौट' || s === 'फछर्यौट') return 'फर्छ्यौट';
   return s;
 }
 
@@ -149,12 +149,12 @@ function getStatusKey(raw) {
   if (!s) return 'pending';
   if (s === 'pending' || s === 'work pending' || s === 'baki') return 'pending';
   if (s === 'progress' || s === 'in progress' || s === 'chalu' || s === 'चालु' || s === 'चालू') return 'progress';
-  if (s === 'resolved' || s === 'closed' || s === 'फछ्रयौट' || s === 'फछ्र्यौट' || s === 'फछर्यौट') return 'resolved';
+  if (s === 'resolved' || s === 'closed' || s === 'फर्छ्यौट' || s === 'फछ्र्यौट' || s === 'फछर्यौट') return 'resolved';
   // Also handle Nepali normalized labels returned by normalizeStatusLabel
   var nep = normalizeStatusLabel(s || raw);
   if (nep === 'काम बाँकी') return 'pending';
   if (nep === 'चालु') return 'progress';
-  if (nep === 'फछ्रयौट') return 'resolved';
+  if (nep === 'फर्छ्यौट') return 'resolved';
   // default fallback
   return 'pending';
 }
@@ -2059,7 +2059,7 @@ function doGet(e) {
           // Hello Sarkar counts (robust matching across possible field names)
           const helloMatch = v => String(v || '').toLowerCase().indexOf('hello') !== -1 || String(v || '').toLowerCase().indexOf('hello_sarkar') !== -1 || String(v || '').toLowerCase().indexOf('हेलो') !== -1;
           const isPending = v => { const s = String(v || '').toLowerCase(); return s.indexOf('pending') !== -1 || s.indexOf('काम बाँकी') !== -1 || s.indexOf('बाँकी') !== -1; };
-          const isResolved = v => { const s = String(v || '').toLowerCase(); return s.indexOf('resolved') !== -1 || s.indexOf('फछ्रयौट') !== -1; };
+          const isResolved = v => { const s = String(v || '').toLowerCase(); return s.indexOf('resolved') !== -1 || s.indexOf('फर्छ्यौट') !== -1; };
 
           const helloTotal = complaints.filter(r => helloMatch(r.source || r['उजुरीको माध्यम'] || r['source'])).length;
           const helloPending = complaints.filter(r => helloMatch(r.source || r['उजुरीको माध्यम'] || r['source']) && isPending(r['स्थिति'] || r.status || r.statusLabel)).length;

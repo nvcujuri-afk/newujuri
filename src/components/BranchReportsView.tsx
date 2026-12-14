@@ -44,8 +44,8 @@ function exportBranchReport(
         'कुल उजुरी': row.total,
         'काम बाँकी': row.pending,
         चालु: row.progress,
-        फछ्रयौट: row.resolved,
-        'फछ्रयौट दर (%)': row.resolutionRate,
+        फर्छ्यौट: row.resolved,
+        'फर्छ्यौट दर (%)': row.resolutionRate,
       }))
     );
 
@@ -61,8 +61,8 @@ function exportReportRow(row: BranchReportRow) {
       'कुल उजुरी': row.total,
       'काम बाँकी': row.pending,
       चालु: row.progress,
-      फछ्रयौट: row.resolved,
-      'फछ्रयौट दर (%)': row.resolutionRate,
+      फर्छ्यौट: row.resolved,
+      'फर्छ्यौट दर (%)': row.resolutionRate,
     },
   ]);
   const workbook = XLSX.utils.book_new();
@@ -91,8 +91,8 @@ function ReportTable({
               <th className="px-3 py-2.5 text-center font-semibold">कुल उजुरी</th>
               <th className="px-3 py-2.5 text-center font-semibold">काम बाँकी</th>
               <th className="px-3 py-2.5 text-center font-semibold">चालु</th>
-              <th className="px-3 py-2.5 text-center font-semibold">फछ्रयौट</th>
-              <th className="px-3 py-2.5 text-center font-semibold">फछ्रयौट दर</th>
+              <th className="px-3 py-2.5 text-center font-semibold">फर्छ्यौट</th>
+              <th className="px-3 py-2.5 text-center font-semibold">फर्छ्यौट दर</th>
               <th className="px-3 py-2.5 text-center font-semibold">कार्य</th>
             </tr>
           </thead>
@@ -165,7 +165,7 @@ export function BranchReportsView({ complaints }: { complaints: Complaint[] }) {
       <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div>
           <h1 className="text-sm font-semibold text-slate-900 dark:text-white">महाशाखा तथा शाखा अनुसार उजुरी विवरण</h1>
-          <p className="mt-0.5 text-[11px] text-slate-500">उजुरी अवस्था र फछ्रयौट दरको संक्षिप्त रिपोर्ट</p>
+          <p className="mt-0.5 text-[11px] text-slate-500">उजुरी अवस्था र फर्छ्यौट दरको संक्षिप्त रिपोर्ट</p>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -206,7 +206,7 @@ export function BranchReportsView({ complaints }: { complaints: Complaint[] }) {
                   <div
                     className="h-full bg-emerald-600"
                     style={{ width: `${(row.resolved / maxTotal) * 100}%` }}
-                    title={`फछ्रयौट: ${row.resolved}`}
+                    title={`फर्छ्यौट: ${row.resolved}`}
                   />
                 </div>
                 <span className="text-right tabular-nums text-slate-500">{latinToDevanagari(row.total)}</span>
@@ -215,7 +215,7 @@ export function BranchReportsView({ complaints }: { complaints: Complaint[] }) {
           </div>
           <div className="mt-4 flex justify-center gap-4 text-[10px] text-slate-500">
             <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-amber-500" />काम बाँकी</span>
-            <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-600" />फछ्रयौट</span>
+            <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-600" />फर्छ्यौट</span>
           </div>
         </section>
       </div>

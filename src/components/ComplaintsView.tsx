@@ -387,8 +387,8 @@ export function ComplaintsView({
               <option value="">सबै स्थिति</option>
               <option value="pending">काम बाँकी</option>
               <option value="progress">चालु</option>
-              <option value="resolved">फछ्रयौट</option>
-              <option value="open_only">फछ्रयौट हुन बाँकी</option>
+              <option value="resolved">फर्छ्यौट</option>
+              <option value="open_only">फर्छ्यौट हुन बाँकी</option>
             </select>
 
             <select
@@ -998,7 +998,7 @@ export function ComplaintsView({
               >
                 <option value="pending">काम बाँकी</option>
                 <option value="progress">चालु</option>
-                <option value="resolved">फछ्रयौट</option>
+                <option value="resolved">फर्छ्यौट</option>
               </select>
             </div>
             <div>

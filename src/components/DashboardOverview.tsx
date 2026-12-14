@@ -585,7 +585,7 @@ export function DashboardOverview({
         <StatCard
           label="कुल दर्ता उजुरी"
           value={latinToDevanagari(stats.total)}
-          hint={`फछ्रयौट दर ${latinToDevanagari(stats.resolutionRate)}%`}
+          hint={`फर्छ्यौट दर ${latinToDevanagari(stats.resolutionRate)}%`}
           icon={Building2}
           iconClassName="text-white"
           iconBackgroundClassName="bg-cyan-500"
@@ -613,7 +613,7 @@ export function DashboardOverview({
         />
 
         <StatCard
-          label="फछ्रयौट सम्पन्न"
+          label="फर्छ्यौट सम्पन्न"
           value={latinToDevanagari(stats.resolved)}
           hint={stats.overdue > 0 ? `बाँकी १८०+ दिन: ${latinToDevanagari(stats.overdue)}` : 'सबै समयसीमा भित्र'}
           icon={CheckCircle2}
@@ -623,7 +623,7 @@ export function DashboardOverview({
         />
 
         <StatCard
-          label="फछ्रयौट दर"
+          label="फर्छ्यौट दर"
           value={`${latinToDevanagari(stats.resolutionRate)}%`}
           hint="कुल दर्ता उजुरीको अनुपात"
           icon={FileText}
@@ -668,7 +668,7 @@ export function DashboardOverview({
               <strong className="tabular-nums">{latinToDevanagari(stats.overdue)}</strong> वटा
               उजुरी (जसमध्ये १ वर्ष नाघेका{' '}
               <strong className="tabular-nums">{latinToDevanagari(stats.critical)}</strong> वटा)
-              फछ्रयौट हुन बाँकी छन्।
+              फर्छ्यौट हुन बाँकी छन्।
             </span>
           </div>
           <button
@@ -731,12 +731,12 @@ export function DashboardOverview({
         <div className="rounded-lg border border-slate-200 bg-white p-4 lg:col-span-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">मासिक दर्ता तथा फछ्रयौट</h2>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">मासिक दर्ता तथा फर्छ्यौट</h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">साउन – असार</p>
             </div>
             <div className="flex gap-3 text-[10px] text-slate-500">
               <span className="flex items-center gap-1"><span className="h-2 w-2 bg-blue-600" />दर्ता</span>
-              <span className="flex items-center gap-1"><span className="h-2 w-2 bg-emerald-500" />फछ्रयौट</span>
+              <span className="flex items-center gap-1"><span className="h-2 w-2 bg-emerald-500" />फर्छ्यौट</span>
             </div>
           </div>
           <div className="mt-4">

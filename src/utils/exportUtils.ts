@@ -11,7 +11,7 @@ import {
 } from './nepaliCalendar';
 
 export function statusLabelNepali(status: string): string {
-  if (status === 'resolved') return 'फछ्रयौट';
+  if (status === 'resolved') return 'फर्छ्यौट';
   if (status === 'progress') return 'चालु';
   return 'काम बाँकी';
 }

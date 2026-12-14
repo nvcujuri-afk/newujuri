@@ -99,7 +99,7 @@ function showHotlineComplaintsView(initialFilters = {}) {
 
   const content = `
     <div class="filter-bar mb-3">
-      <div class="filter-group"><label class="filter-label">स्थिति:</label><select class="form-select form-select-sm" id="filterStatusHotline" onchange="filterHotlineComplaints()"><option value="">सबै</option><option value="pending" ${initialFilters.status === 'pending' ? 'selected' : ''}>काम बाँकी</option><option value="progress">चालु</option><option value="resolved">फछ्रयौट</option></select></div>
+      <div class="filter-group"><label class="filter-label">स्थिति:</label><select class="form-select form-select-sm" id="filterStatusHotline" onchange="filterHotlineComplaints()"><option value="">सबै</option><option value="pending" ${initialFilters.status === 'pending' ? 'selected' : ''}>काम बाँकी</option><option value="progress">चालु</option><option value="resolved">फर्छ्यौट</option></select></div>
       <div class="filter-group"><input type="text" class="form-control form-control-sm" placeholder="खोज्नुहोस्..." id="searchTextHotline" value="${initialFilters.search || ''}" /></div>
       <button class="btn btn-primary btn-sm" onclick="filterHotlineComplaints()">खोजी गर्नुहोस्</button>
       <button class="btn btn-success btn-sm" onclick="exportToExcel('hotline')"><i class="fas fa-file-excel"></i> Excel</button>
@@ -119,7 +119,7 @@ function showHotlineComplaintsView(initialFilters = {}) {
                   <td data-label="उजुरीको विवरण" class="text-limit" title="${complaint.description || ''}">${(complaint.description || '').substring(0, 50)}...</td>
                   <td data-label="सम्बन्धित शाखा">${displayShakhaName(complaint.assignedShakha || complaint.shakha || complaint.assignedShakhaName) || '-'}</td>
                   <td data-label="शाखामा पठाएको मिति">${cleanDateDisplay(resolveComplaintAssignedDateSimple(complaint)) || '-'}</td>
-                  <td data-label="स्थिति"><span class="status-badge ${complaint.status === 'resolved' ? 'status-resolved' : complaint.status === 'pending' ? 'status-pending' : 'status-progress'}">${complaint.status === 'resolved' ? 'फछ्रयौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु'}</span></td>
+                  <td data-label="स्थिति"><span class="status-badge ${complaint.status === 'resolved' ? 'status-resolved' : complaint.status === 'pending' ? 'status-pending' : 'status-progress'}">${complaint.status === 'resolved' ? 'फर्छ्यौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु'}</span></td>
                   <td data-label="कार्य"><div class="table-actions"><button class="action-btn" data-action="view" data-id="${complaint.id}" title="हेर्नुहोस्"><i class="fas fa-eye"></i></button><button class="action-btn" data-action="assign" data-id="${complaint.id}" title="शाखामा पठाउनुहोस्"><i class="fas fa-paper-plane"></i></button></div></td>
                 </tr>
               `).join('')}
@@ -1313,7 +1313,7 @@ function generateComplaintId() {
 const STATUS_TYPES = {
   PENDING: 'काम बाँकी',
   IN_PROGRESS: 'चालु',
-  RESOLVED: 'फछ्रयौट',
+  RESOLVED: 'फर्छ्यौट',
 };
 
 const MAHASHAKHA_STRUCTURE = {
@@ -2097,7 +2097,7 @@ function normalizeStatusCode(raw) {
   if (s === 'pending' || s === 'progress' || s === 'resolved') return s;
   if (s === 'काम बाँकी' || s === 'काम बाकी' || s === 'बाँकी' || s === 'बाकी') return 'pending';
   if (s === 'चालु' || s === 'चालू') return 'progress';
-  if (s === 'फछ्रयौट' || s === 'फछ्र्यौट' || s === 'फछर्यौट' || s === 'फछर्यौट') return 'resolved';
+  if (s === 'फर्छ्यौट' || s === 'फछ्र्यौट' || s === 'फछर्यौट' || s === 'फछर्यौट') return 'resolved';
   return 'pending';
 }
 
@@ -3265,7 +3265,7 @@ function setContentAreaHTML(html) {
 function buildComplaintsFilterChipsHTML(filters = {}) {
   const chips = [];
 
-  const statusLabelMap = { pending: 'काम बाँकी', progress: 'चालु', resolved: 'फछ्रयौट' };
+  const statusLabelMap = { pending: 'काम बाँकी', progress: 'चालु', resolved: 'फर्छ्यौट' };
   if (filters.status) {
     chips.push({ key: 'status', label: `स्थिति: ${statusLabelMap[filters.status] || filters.status}` });
   }
@@ -5220,7 +5220,7 @@ function printComplaint(complaintId) {
         <div class="row"><div class="label">विपक्षी:</div><div class="value">${complaint.accused || '-'}</div></div>
         <div class="row"><div class="label">उजुरीको विवरण:</div><div class="value">${complaint.description}</div></div>
         <div class="row"><div class="label">सम्बन्धित शाखा:</div><div class="value">${displayShakhaName(complaint.shakha) || '-'}</div></div>
-        <div class="row"><div class="label">स्थिति:</div><div class="value">${complaint.status === 'pending' ? 'काम बाँकी' : complaint.status === 'progress' ? 'चालु' : 'फछ्रयौट'}</div></div>
+        <div class="row"><div class="label">स्थिति:</div><div class="value">${complaint.status === 'pending' ? 'काम बाँकी' : complaint.status === 'progress' ? 'चालु' : 'फर्छ्यौट'}</div></div>
       </div>
       <div class="footer">
         <p>यो प्रमाणपत्र राष्ट्रिय सतर्कता केन्द्रको प्रणालीबाट स्वचालित रूपमा जारी गरिएको हो।</p>
@@ -5393,7 +5393,7 @@ async function generateCustomReport() {
       'विपक्षी': c.accused || '',
       'उजुरीको विवरण': c.description,
       'शाखा': c.shakha || '',
-      'स्थिति': c.status === 'resolved' ? 'फछ्रयौट' : (c.status === 'progress' ? 'चालु' : 'काम बाँकी'),
+      'स्थिति': c.status === 'resolved' ? 'फर्छ्यौट' : (c.status === 'progress' ? 'चालु' : 'काम बाँकी'),
       'कैफियत': c.remarks || ''
     }));
 
@@ -5528,8 +5528,8 @@ function exportToExcel(type) {
         const resolutionRate = stats.total > 0 ? Math.round((stats.resolved / stats.total) * 100) : 0;
         return {
           महाशाखा: mahashakha, 'कूल उजुरी': stats.total, 'काम बाँकी': stats.pending,
-          'चालु': stats.progress, 'फछ्रयौट': stats.resolved,
-          'फछ्रयौट दर': resolutionRate + '%'
+          'चालु': stats.progress, 'फर्छ्यौट': stats.resolved,
+          'फर्छ्यौट दर': resolutionRate + '%'
         };
       });
       filename = `महाशाखा_रिपोर्ट_${new Date().toISOString().slice(0, 10)}.xlsx`;
@@ -5552,8 +5552,8 @@ function exportToExcel(type) {
         const resolutionRate = stats.total > 0 ? Math.round((stats.resolved / stats.total) * 100) : 0;
         return {
           शाखा: shakha, 'कूल उजुरी': stats.total, 'काम बाँकी': stats.pending,
-          'चालु': stats.progress, 'फछ्रयौट': stats.resolved,
-          'फछ्रयौट दर': resolutionRate + '%'
+          'चालु': stats.progress, 'फर्छ्यौट': stats.resolved,
+          'फर्छ्यौट दर': resolutionRate + '%'
         };
       });
       filename = `शाखा_रिपोर्ट_${new Date().toISOString().slice(0, 10)}.xlsx`;
@@ -5641,7 +5641,7 @@ function viewMahashakhaDetails(mahashakha) {
     const statusClass = complaint.status === 'resolved' ? 'success' :
       complaint.status === 'progress' ? 'info' :
         complaint.status === 'pending' ? 'warning' : 'secondary';
-    const statusText = complaint.status === 'resolved' ? 'फछ्रयौट' :
+    const statusText = complaint.status === 'resolved' ? 'फर्छ्यौट' :
       complaint.status === 'progress' ? 'चालु' :
         complaint.status === 'pending' ? 'काम बाँकी' : complaint.status;
     const shortDescription = (complaint.description || '').substring(0, 50) + '...';
@@ -6644,7 +6644,7 @@ function exportShakhaDetails(shakha) {
     'दर्ता नं': complaint.id, 'मिति': complaint.date,
     'उजुरकर्ता': complaint.complainant, 'विपक्षी': complaint.accused || '',
     'उजुरीको विवरण': complaint.description,
-    'स्थिति': complaint.status === 'resolved' ? 'फछ्रयौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु',
+    'स्थिति': complaint.status === 'resolved' ? 'फर्छ्यौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु',
     'निर्णय': complaint.decision || '', 'कैफियत': complaint.remarks || ''
   }));
 
@@ -8789,7 +8789,7 @@ function initializeDashboardCharts() {
 
       // Store data for type toggling
       window.nvcChartsData.complaintStatus = {
-        labels: ['काम बाँकी', 'चालु', 'फछ्रयौट'],
+        labels: ['काम बाँकी', 'चालु', 'फर्छ्यौट'],
         datasets: [{
           data: [pending, progress, resolved],
           backgroundColor: ['rgba(255, 143, 0, 0.8)', 'rgba(30, 136, 229, 0.8)', 'rgba(46, 125, 50, 0.8)'],
@@ -8808,7 +8808,7 @@ function initializeDashboardCharts() {
               if (elements.length > 0) {
                 const i = elements[0].index;
                 const label = chart.data.labels[i];
-                const statusMap = { 'काम बाँकी': 'pending', 'चालु': 'progress', 'फछ्रयौट': 'resolved' };
+                const statusMap = { 'काम बाँकी': 'pending', 'चालु': 'progress', 'फर्छ्यौट': 'resolved' };
                 showChartDrillDown({ status: statusMap[label] || '' }, `${label} उजुरीहरू`);
               }
             },
@@ -8854,7 +8854,7 @@ function initializeDashboardCharts() {
         datasets: [
           { label: 'काम बाँकी', data: pendingData, backgroundColor: 'rgba(255, 143, 0, 0.8)', borderWidth: 0, borderRadius: 4 },
           { label: 'चालु', data: progressData, backgroundColor: 'rgba(30, 136, 229, 0.8)', borderWidth: 0, borderRadius: 4 },
-          { label: 'फछ्रयौट', data: resolvedData, backgroundColor: 'rgba(46, 125, 50, 0.8)', borderWidth: 0, borderRadius: 4 }
+          { label: 'फर्छ्यौट', data: resolvedData, backgroundColor: 'rgba(46, 125, 50, 0.8)', borderWidth: 0, borderRadius: 4 }
         ]
       };
 
@@ -9052,7 +9052,7 @@ function initializeDashboardCharts() {
             borderWidth: 1
           },
           {
-            label: 'फछ्रयौट भएको',
+            label: 'फर्छ्यौट भएको',
             data: resolvedData,
             backgroundColor: 'rgba(46, 125, 50, 0.8)',
             borderColor: 'rgba(46, 125, 50, 1)',
@@ -9342,7 +9342,7 @@ function initializeDashboardCharts() {
             borderWidth: 0, borderRadius: 4
           },
           {
-            label: 'फछ्रयौट',
+            label: 'फर्छ्यौट',
             data: resolvedData,
             backgroundColor: 'rgba(16, 185, 129, 0.8)',
             borderWidth: 0, borderRadius: 4
@@ -9695,7 +9695,7 @@ function initializeDashboardCharts() {
         console.log('🔍 Hello Sarkar Chart - Counts:', { pending, progress, resolved, total: hsList.length });
 
         window.nvcChartsData.helloSarkarChart = {
-          labels: ['काम बाँकी', 'चालु', 'फछ्रयौट'],
+          labels: ['काम बाँकी', 'चालु', 'फर्छ्यौट'],
           datasets: [{
             data: [pending, progress, resolved],
             backgroundColor: ['rgba(255, 143, 0, 0.8)', 'rgba(30, 136, 229, 0.8)', 'rgba(46, 125, 50, 0.8)'],
@@ -9712,7 +9712,7 @@ function initializeDashboardCharts() {
               if (elements.length > 0) {
                 const i = elements[0].index;
                 const label = chart.data.labels[i];
-                const statusMap = { 'काम बाँकी': 'pending', 'चालु': 'progress', 'फछ्रयौट': 'resolved' };
+                const statusMap = { 'काम बाँकी': 'pending', 'चालु': 'progress', 'फर्छ्यौट': 'resolved' };
                 showChartDrillDown({ source: 'hello_sarkar', status: statusMap[label] }, `हेलो सरकार: ${label} उजुरीहरू`);
               }
             }
@@ -9737,7 +9737,7 @@ function initializeDashboardCharts() {
         console.log('🔍 Online Complaint Chart - Counts:', { pending, progress, resolved, total: onlineList.length });
 
         window.nvcChartsData.onlineComplaintChart = {
-          labels: ['काम बाँकी', 'चालु', 'फछ्रयौट'],
+          labels: ['काम बाँकी', 'चालु', 'फर्छ्यौट'],
           datasets: [{
             data: [pending, progress, resolved],
             backgroundColor: ['rgba(255, 143, 0, 0.8)', 'rgba(30, 136, 229, 0.8)', 'rgba(46, 125, 50, 0.8)'],
@@ -9754,7 +9754,7 @@ function initializeDashboardCharts() {
               if (elements.length > 0) {
                 const i = elements[0].index;
                 const label = chart.data.labels[i];
-                const statusMap = { 'काम बाँकी': 'pending', 'चालु': 'progress', 'फछ्रयौट': 'resolved' };
+                const statusMap = { 'काम बाँकी': 'pending', 'चालु': 'progress', 'फर्छ्यौट': 'resolved' };
                 showChartDrillDown({ source: 'online', status: statusMap[label] }, `अनलाइन: ${label} उजुरीहरू`);
               }
             }
@@ -9771,7 +9771,7 @@ function initializeDashboardCharts() {
         const resolvedH = hotlineList.filter(c => c.status === 'resolved').length;
         const progressH = hotlineList.filter(c => c.status === 'progress').length;
         window.nvcChartsData.hotlineComplaintChart = {
-          labels: ['काम बाँकी', 'चालु', 'फछ्रयौट'],
+          labels: ['काम बाँकी', 'चालु', 'फर्छ्यौट'],
           datasets: [{
             data: [pendingH, progressH, resolvedH],
             backgroundColor: ['rgba(255, 143, 0, 0.8)', 'rgba(30, 136, 229, 0.8)', 'rgba(46, 125, 50, 0.8)'],
@@ -9788,7 +9788,7 @@ function initializeDashboardCharts() {
               if (elements.length > 0) {
                 const i = elements[0].index;
                 const label = chart.data.labels[i];
-                const statusMap = { 'काम बाँकी': 'pending', 'चालु': 'progress', 'फछ्रयौट': 'resolved' };
+                const statusMap = { 'काम बाँकी': 'pending', 'चालु': 'progress', 'फर्छ्यौट': 'resolved' };
                 showChartDrillDown({ source: 'hotline', status: statusMap[label] }, `हटलाइन: ${label} उजुरीहरू`);
               }
             }
@@ -10212,7 +10212,7 @@ function showChartDrillDown(filters, title) {
             <td>${c.date}</td>
             <td>${c.complainant}</td>
             <td>${c.description.substring(0, 40)}...</td>
-            <td><span class="status-badge status-${c.status}">${c.status === 'resolved' ? 'फछ्रयौट' : c.status === 'pending' ? 'बाँकी' : 'चालु'}</span></td>
+            <td><span class="status-badge status-${c.status}">${c.status === 'resolved' ? 'फर्छ्यौट' : c.status === 'pending' ? 'बाँकी' : 'चालु'}</span></td>
             <td><button class="btn btn-sm btn-light action-btn" data-action="view" data-id="${c.id}" data-close="true"><i class="fas fa-eye"></i></button></td>
         </tr>
     `).join('');
@@ -10411,7 +10411,7 @@ function applyFiscalYearFilter(fiscalYear) {
     });
   } else if (fiscalYear === '2083_84') {
     // Show:
-    // a. Complaints with date <= 2083-03-32 AND status is 'चालु' or 'काम बाँकी' (exclude फछ्रयौट)
+    // a. Complaints with date <= 2083-03-32 AND status is 'चालु' or 'काम बाँकी' (exclude फर्छ्यौट)
     // b. Complaints with date >= 2083-04-01 (all statuses)
     state.complaints = state.complaints.filter(c => {
       const raw = window.globalGetComplaintDateRaw(c, 'date');
@@ -10421,7 +10421,7 @@ function applyFiscalYearFilter(fiscalYear) {
       const status = c.status || '';
       const isProgress = status === 'चालु' || status === 'progress';
       const isPending = status === 'काम बाँकी' || status === 'pending';
-      const isResolved = status === 'फछ्रयौट' || status === 'resolved';
+      const isResolved = status === 'फर्छ्यौट' || status === 'resolved';
 
       if (start2084AD && cAD >= start2084AD) {
         return true;
@@ -10697,7 +10697,7 @@ function showAdminDashboard() {
       <div class="stat-widget pointer" onclick="showComplaintsView()"><div class="stat-icon bg-primary"><i class="fas fa-file-alt"></i></div><div class="stat-info"><div class="stat-value">${totalComplaints}</div><div class="stat-label">कूल उजुरीहरू</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showComplaintsView({status: 'progress'})"><div class="stat-icon bg-info"><i class="fas fa-spinner"></i></div><div class="stat-info"><div class="stat-value">${inProgressComplaints}</div><div class="stat-label">चालु उजुरी</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showComplaintsView({status: 'pending'})"><div class="stat-icon bg-warning"><i class="fas fa-clock"></i></div><div class="stat-info"><div class="stat-value">${pendingComplaints}</div><div class="stat-label">काम बाँकी</div><span class="stat-trend trend-down"></span></div></div>
-      <div class="stat-widget pointer" onclick="showComplaintsView({status: 'resolved'})"><div class="stat-icon bg-success"><i class="fas fa-check-circle"></i></div><div class="stat-info"><div class="stat-value">${resolvedComplaints}</div><div class="stat-label">फछ्रयौट भएका</div><span class="stat-trend trend-up"></span></div></div>
+      <div class="stat-widget pointer" onclick="showComplaintsView({status: 'resolved'})"><div class="stat-icon bg-success"><i class="fas fa-check-circle"></i></div><div class="stat-info"><div class="stat-value">${resolvedComplaints}</div><div class="stat-label">फर्छ्यौट भएका</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showThisMonthsComplaints()"><div class="stat-icon bg-secondary"><i class="fas fa-calendar-alt"></i></div><div class="stat-info"><div class="stat-value">${monthlyComplaints}</div><div class="stat-label">यस महिनाका</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showTechnicalProjectsOverview({scope: 'all'})"><div class="stat-icon bg-info"><i class="fas fa-hard-hat"></i></div><div class="stat-info"><div class="stat-value">${(state.projects || []).length}</div><div class="stat-label">प्राविधिक परीक्षण</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showTechnicalExaminersView()"><div class="stat-icon bg-warning"><i class="fas fa-user-tie"></i></div><div class="stat-info"><div class="stat-value">${(state.technicalExaminers || []).length}</div><div class="stat-label">प्राविधिक परीक्षक सूची</div><span class="stat-trend trend-up"></span></div></div>
@@ -10729,11 +10729,11 @@ function showAdminDashboard() {
       <div class="card-body p-0">
         <div class="table-responsive">
           <table class="table">
-            <thead><tr><th>शाखा</th><th>कूल उजुरी</th><th>काम बाँकी</th><th>फछ्रयौट</th><th>फछ्रयौट दर</th></tr></thead>
+            <thead><tr><th>शाखा</th><th>कूल उजुरी</th><th>काम बाँकी</th><th>फर्छ्यौट</th><th>फर्छ्यौट दर</th></tr></thead>
             <tbody>
               ${Object.keys(shakhaStats).map(shakha => {
       const stats = shakhaStats[shakha];
-      const resolutionRate = stats.total > 0 ? Math.round((stats.resolved / stats.total) * 100) : 0; return `<tr><td data-label="शाखा">${shakha}</td><td data-label="कूल उजुरी">${stats.total}</td><td data-label="काम बाँकी">${stats.pending}</td><td data-label="फछ्रयौट">${stats.resolved}</td><td data-label="फछ्रयौट दर">${resolutionRate}%</td></tr>`;
+      const resolutionRate = stats.total > 0 ? Math.round((stats.resolved / stats.total) * 100) : 0; return `<tr><td data-label="शाखा">${shakha}</td><td data-label="कूल उजुरी">${stats.total}</td><td data-label="काम बाँकी">${stats.pending}</td><td data-label="फर्छ्यौट">${stats.resolved}</td><td data-label="फर्छ्यौट दर">${resolutionRate}%</td></tr>`;
     }).join('')}
             </tbody>
           </table>
@@ -10758,7 +10758,7 @@ function showAdminDashboard() {
                 <tr>
                   <td data-label="दर्ता नं">${complaint.id}</td><td data-label="दर्ता मिति">${complaint.date}</td><td data-label="उजुरकर्ता">${complaint.complainant}</td><td data-label="सम्बन्धित शाखा">${displayShakhaName(complaint.shakha) || '-'}</td>
                   <td data-label="उजुरीको संक्षिप्त विवरण" class="text-limit">${(complaint.description || '').substring(0, 50)}...</td>
-                  <td data-label="उजुरीको स्थिति"><span class="status-badge ${complaint.status === 'resolved' ? 'status-resolved' : complaint.status === 'pending' ? 'status-pending' : 'status-progress'}">${complaint.status === 'resolved' ? 'फछ्रयौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु'}</span></td>
+                  <td data-label="उजुरीको स्थिति"><span class="status-badge ${complaint.status === 'resolved' ? 'status-resolved' : complaint.status === 'pending' ? 'status-pending' : 'status-progress'}">${complaint.status === 'resolved' ? 'फर्छ्यौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु'}</span></td>
                   <td data-label="कार्य"><button class="action-btn" data-action="view" data-id="${complaint.id}" title="हेर्नुहोस्"><i class="fas fa-eye"></i></button></td>
                 </tr>
               `).join('')}
@@ -10975,8 +10975,8 @@ function showAdminPlanningDashboard() {
     </div>
     
     <div class="d-grid gap-3 mb-3" style="grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));">
-      <div class="card"><div class="card-header"><h6 class="mb-0">हेलो सरकारबाट प्राप्त उजुरी</h6></div><div class="card-body"><div class="d-flex justify-between align-center mb-2"><span class="text-small">कूल उजुरी</span><span class="font-weight-bold">${helloSarkarComplaints.length}</span></div><div class="d-flex justify-between align-center mb-2"><span class="text-small">काम बाँकी</span><span class="font-weight-bold text-warning">${pendingHelloSarkar}</span></div><div class="d-flex justify-between align-center"><span class="text-small">फछ्रयौट</span><span class="font-weight-bold text-success">${helloSarkarComplaints.filter(c => c.status === 'resolved').length}</span></div></div></div>
-      <div class="card"><div class="card-header"><h6 class="mb-0">अनलाइन उजुरी</h6></div><div class="card-body"><div class="d-flex justify-between align-center mb-2"><span class="text-small">कूल अनलाइन उजुरी</span><span class="font-weight-bold">${onlineTotal}</span></div><div class="d-flex justify-between align-center mb-2"><span class="text-small">काम बाँकी</span><span class="font-weight-bold text-warning">${onlinePending}</span></div><div class="d-flex justify-between align-center mb-2"><span class="text-small">चालु</span><span class="font-weight-bold text-info">${onlineProgress}</span></div><div class="d-flex justify-between align-center"><span class="text-small">फछ्रयौट</span><span class="font-weight-bold text-success">${onlineResolved}</span></div></div></div>
+      <div class="card"><div class="card-header"><h6 class="mb-0">हेलो सरकारबाट प्राप्त उजुरी</h6></div><div class="card-body"><div class="d-flex justify-between align-center mb-2"><span class="text-small">कूल उजुरी</span><span class="font-weight-bold">${helloSarkarComplaints.length}</span></div><div class="d-flex justify-between align-center mb-2"><span class="text-small">काम बाँकी</span><span class="font-weight-bold text-warning">${pendingHelloSarkar}</span></div><div class="d-flex justify-between align-center"><span class="text-small">फर्छ्यौट</span><span class="font-weight-bold text-success">${helloSarkarComplaints.filter(c => c.status === 'resolved').length}</span></div></div></div>
+      <div class="card"><div class="card-header"><h6 class="mb-0">अनलाइन उजुरी</h6></div><div class="card-body"><div class="d-flex justify-between align-center mb-2"><span class="text-small">कूल अनलाइन उजुरी</span><span class="font-weight-bold">${onlineTotal}</span></div><div class="d-flex justify-between align-center mb-2"><span class="text-small">काम बाँकी</span><span class="font-weight-bold text-warning">${onlinePending}</span></div><div class="d-flex justify-between align-center mb-2"><span class="text-small">चालु</span><span class="font-weight-bold text-info">${onlineProgress}</span></div><div class="d-flex justify-between align-center"><span class="text-small">फर्छ्यौट</span><span class="font-weight-bold text-success">${onlineResolved}</span></div></div></div>
       <div class="card"><div class="card-header d-flex justify-between align-center"><h6 class="mb-0">हेलो सरकार उजुरी स्थिति</h6>${getChartActionsHTML('helloSarkarChart')}</div><div class="card-body"><div class="chart-wrapper dashboard-chart-wrapper"><canvas id="helloSarkarChart"></canvas></div></div></div>
       <div class="card"><div class="card-header d-flex justify-between align-center"><h6 class="mb-0">हटलाइन उजुरी स्थिति</h6>${getChartActionsHTML('hotlineComplaintChart')}</div><div class="card-body"><div class="chart-wrapper dashboard-chart-wrapper"><canvas id="hotlineComplaintChart"></canvas></div></div></div>
       <div class="card"><div class="card-header d-flex justify-between align-center"><h6 class="mb-0">अनलाइन उजुरी स्थिति</h6>${getChartActionsHTML('onlineComplaintChart')}</div><div class="card-body"><div class="chart-wrapper dashboard-chart-wrapper"><canvas id="onlineComplaintChart"></canvas></div></div></div>
@@ -10998,7 +10998,7 @@ function showAdminPlanningDashboard() {
                 <tr>
                   <td data-label="क्र.सं.">${index + 1}</td><td data-label="प्राप्त मिति">${complaint.date}</td><td data-label="उजुरकर्ता">${complaint.complainant}</td><td data-label="विपक्षी">${complaint.accused || '-'}</td>
                   <td data-label="उजुरीको संक्षिप्त विवरण" class="text-limit">${(complaint.description || '').substring(0, 50)}...</td><td data-label="सम्बन्धित शाखा">${displayShakhaName(complaint.assignedShakha) || '-'}</td>
-                  <td data-label="उजुरीको स्थिति"><span class="status-badge ${complaint.status === 'resolved' ? 'status-resolved' : complaint.status === 'pending' ? 'status-pending' : 'status-progress'}">${complaint.status === 'resolved' ? 'फछ्रयौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु'}</span></td>
+                  <td data-label="उजुरीको स्थिति"><span class="status-badge ${complaint.status === 'resolved' ? 'status-resolved' : complaint.status === 'pending' ? 'status-pending' : 'status-progress'}">${complaint.status === 'resolved' ? 'फर्छ्यौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु'}</span></td>
                 </tr>
               `).join('')}
             </tbody>
@@ -11026,7 +11026,7 @@ function showAdminPlanningDashboard() {
                   <td data-label="विवरण" class="text-limit">${(complaint.description || '').substring(0, 50)}...</td>
                   <td data-label="सम्बन्धित शाखा">${displayShakhaName(complaint.assignedShakha) || '-'}</td>
                   <td data-label="शाखामा पठाएको मिति">${complaint.assignedDate || '-'}</td>
-                  <td data-label="स्थिति"><span class="status-badge ${complaint.status === 'resolved' ? 'status-resolved' : complaint.status === 'pending' ? 'status-pending' : 'status-progress'}">${complaint.status === 'resolved' ? 'फछ्रयौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु'}</span></td>
+                  <td data-label="स्थिति"><span class="status-badge ${complaint.status === 'resolved' ? 'status-resolved' : complaint.status === 'pending' ? 'status-pending' : 'status-progress'}">${complaint.status === 'resolved' ? 'फर्छ्यौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु'}</span></td>
                 </tr>
               `).join('')}
             </tbody>
@@ -11192,7 +11192,7 @@ function showMahashakhaDashboard() {
       <div class="stat-widget pointer" onclick="showAllComplaintsView()"><div class="stat-icon bg-primary"><i class="fas fa-file-alt"></i></div><div class="stat-info"><div class="stat-value" id="mahashakhaTotal">${totalComplaints}</div><div class="stat-label">कूल उजुरी</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showComplaintsView({status: 'progress'})"><div class="stat-icon bg-info"><i class="fas fa-spinner"></i></div><div class="stat-info"><div class="stat-value">${inProgressComplaints}</div><div class="stat-label">चालु उजुरी</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showComplaintsView({status: 'pending'})"><div class="stat-icon bg-warning"><i class="fas fa-clock"></i></div><div class="stat-info"><div class="stat-value" id="mahashakhaPending">${pendingComplaints}</div><div class="stat-label">काम बाँकी</div><span class="stat-trend trend-down"></span></div></div>
-      <div class="stat-widget pointer" onclick="showComplaintsView({status: 'resolved'})"><div class="stat-icon bg-success"><i class="fas fa-check-circle"></i></div><div class="stat-info"><div class="stat-value" id="mahashakhaResolved">${resolvedComplaints}</div><div class="stat-label">फछ्रयौट भएका</div><span class="stat-trend trend-up"></span></div></div>
+      <div class="stat-widget pointer" onclick="showComplaintsView({status: 'resolved'})"><div class="stat-icon bg-success"><i class="fas fa-check-circle"></i></div><div class="stat-info"><div class="stat-value" id="mahashakhaResolved">${resolvedComplaints}</div><div class="stat-label">फर्छ्यौट भएका</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showThisMonthsComplaints()"><div class="stat-icon bg-secondary"><i class="fas fa-calendar-alt"></i></div><div class="stat-info"><div class="stat-value">${monthlyComplaints}</div><div class="stat-label">यस महिनाका</div><span class="stat-trend trend-up"></span></div></div>
       ${((state.currentUser && (state.currentUser.mahashakha === MAHASHAKHA.TECHNICAL || state.currentUser.name === MAHASHAKHA.TECHNICAL)) ? (() => {
       const all = (state.projects || []);
@@ -11235,12 +11235,12 @@ function showMahashakhaDashboard() {
       <div class="card-body p-0">
         <div class="table-responsive">
           <table class="table">
-            <thead><tr><th>शाखा</th><th>कूल</th><th>बाँकी</th><th>फछ्रयौट</th><th>फछ्रयौट दर</th></tr></thead>
+            <thead><tr><th>शाखा</th><th>कूल</th><th>बाँकी</th><th>फर्छ्यौट</th><th>फर्छ्यौट दर</th></tr></thead>
             <tbody>
               ${Object.keys(shakhaStats).map(shakha => {
       const stats = shakhaStats[shakha];
       const resolutionRate = stats.total > 0 ? Math.round((stats.resolved / stats.total) * 100) : 0;
-      return `<tr class="pointer" onclick="viewShakhaDetails('${shakha}')" title="विस्तृत विवरण हेर्न क्लिक गर्नुहोस्"><td data-label="शाखा">${shakha}</td><td data-label="कूल">${stats.total}</td><td data-label="बाँकी">${stats.pending}</td><td data-label="फछ्रयौट">${stats.resolved}</td><td data-label="फछ्रयौट दर">${resolutionRate}%</td></tr>`;
+      return `<tr class="pointer" onclick="viewShakhaDetails('${shakha}')" title="विस्तृत विवरण हेर्न क्लिक गर्नुहोस्"><td data-label="शाखा">${shakha}</td><td data-label="कूल">${stats.total}</td><td data-label="बाँकी">${stats.pending}</td><td data-label="फर्छ्यौट">${stats.resolved}</td><td data-label="फर्छ्यौट दर">${resolutionRate}%</td></tr>`;
     }).join('')}
             </tbody>
           </table>
@@ -11265,7 +11265,7 @@ function showMahashakhaDashboard() {
                 <tr>
                   <td data-label="दर्ता नं">${complaint.id}</td><td data-label="दर्ता मिति">${complaint.date}</td><td data-label="उजुरकर्ता">${complaint.complainant}</td><td data-label="सम्बन्धित शाखा">${displayShakhaName(complaint.shakha) || '-'}</td>
                   <td data-label="उजुरीको संक्षिप्त विवरण" class="text-limit">${(complaint.description || '').substring(0, 50)}...</td>
-                  <td data-label="उजुरीको स्थिति"><span class="status-badge ${complaint.status === 'resolved' ? 'status-resolved' : complaint.status === 'pending' ? 'status-pending' : 'status-progress'}">${complaint.status === 'resolved' ? 'फछ्रयौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु'}</span></td>
+                  <td data-label="उजुरीको स्थिति"><span class="status-badge ${complaint.status === 'resolved' ? 'status-resolved' : complaint.status === 'pending' ? 'status-pending' : 'status-progress'}">${complaint.status === 'resolved' ? 'फर्छ्यौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु'}</span></td>
                   <td data-label="कार्य"><button class="action-btn" data-action="view" data-id="${complaint.id}" title="हेर्नुहोस्"><i class="fas fa-eye"></i></button></td>
                 </tr>
               `).join('')}
@@ -11513,7 +11513,7 @@ function showTechnicalDashboard() {
               <thead><tr><th>दर्ता नं</th><th>दर्ता मिति</th><th>उजुरकर्ता</th><th>उजुरीको स्थिति</th></tr></thead>
               <tbody>
                 ${shakhaComplaints.slice(0, 5).map(complaint => `
-                  <tr><td data-label="दर्ता नं">${complaint.id}</td><td data-label="दर्ता मिति">${complaint.date}</td><td data-label="उजुरकर्ता">${complaint.complainant}</td><td data-label="उजुरीको स्थिति"><span class="status-badge ${complaint.status === 'resolved' ? 'status-resolved' : complaint.status === 'pending' ? 'status-pending' : 'status-progress'}">${complaint.status === 'resolved' ? 'फछ्रयौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु'}</span></td></tr>
+                  <tr><td data-label="दर्ता नं">${complaint.id}</td><td data-label="दर्ता मिति">${complaint.date}</td><td data-label="उजुरकर्ता">${complaint.complainant}</td><td data-label="उजुरीको स्थिति"><span class="status-badge ${complaint.status === 'resolved' ? 'status-resolved' : complaint.status === 'pending' ? 'status-pending' : 'status-progress'}">${complaint.status === 'resolved' ? 'फर्छ्यौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु'}</span></td></tr>
                 `).join('')}
               </tbody>
             </table>
@@ -11737,18 +11737,18 @@ function showShakhaDashboard() {
       <div class="stat-widget pointer" onclick="showComplaintsView({status: 'progress'})"><div class="stat-icon bg-info"><i class="fas fa-spinner"></i></div><div class="stat-info"><div class="stat-value">${inProgressComplaints}</div><div class="stat-label">चालु उजुरी</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showComplaintsView({status: 'pending'})"><div class="stat-icon bg-warning"><i class="fas fa-clock"></i></div><div class="stat-info"><div class="stat-value">${pendingComplaints}</div><div class="stat-label">काम बाँकी</div><span class="stat-trend trend-down"></span></div></div>
       ${(state.currentUser && ((state.currentUser.shakha || '').includes('प्राविधिक') || ['technical1', 'technical2', 'technical3', 'technical4'].includes((state.currentUser.shakha || '').toLowerCase()))) ? `
-      <div class="stat-widget pointer" onclick="showComplaintsView({status: 'resolved'})"><div class="stat-icon bg-success"><i class="fas fa-check-circle"></i></div><div class="stat-info"><div class="stat-value">${resolvedComplaints}</div><div class="stat-label">फछ्रयौट भएका</div><span class="stat-trend trend-up"></span></div></div>
+      <div class="stat-widget pointer" onclick="showComplaintsView({status: 'resolved'})"><div class="stat-icon bg-success"><i class="fas fa-check-circle"></i></div><div class="stat-info"><div class="stat-value">${resolvedComplaints}</div><div class="stat-label">फर्छ्यौट भएका</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showTechnicalProjectsView()"><div class="stat-icon bg-success"><i class="fas fa-hard-hat"></i></div><div class="stat-info"><div class="stat-value">${technicalProjects.length}</div><div class="stat-label">प्राविधिक परीक्षण/आयोजना अनुगमन</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showTechnicalProjectsView({status: 'active'})"><div class="stat-icon bg-secondary"><i class="fas fa-tasks"></i></div><div class="stat-info"><div class="stat-value">${activeProjects}</div><div class="stat-label">चालु आयोजना</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showTechnicalExaminersView()"><div class="stat-icon bg-warning"><i class="fas fa-user-tie"></i></div><div class="stat-info"><div class="stat-value">${(state.technicalExaminers || []).length}</div><div class="stat-label">प्राविधिक परीक्षक सूची</div><span class="stat-trend trend-up"></span></div></div>
       ` : (state.currentUser && (state.currentUser.shakha === 'LABORATORY_TESTING' || (SHAKHA && SHAKHA[state.currentUser.shakha] === 'प्रयोगशाला परीक्षण शाखा') || (state.currentUser.shakha && String(state.currentUser.shakha).toLowerCase().includes('laboratory')) || (state.currentUser.shakha && String(state.currentUser.shakha).includes('प्रयोगशाला')))) ? `
-      <div class="stat-widget pointer" onclick="showComplaintsView({status: 'resolved'})"><div class="stat-icon bg-success"><i class="fas fa-check-circle"></i></div><div class="stat-info"><div class="stat-value">${resolvedComplaints}</div><div class="stat-label">फछ्रयौट भएका</div><span class="stat-trend trend-up"></span></div></div>
+      <div class="stat-widget pointer" onclick="showComplaintsView({status: 'resolved'})"><div class="stat-icon bg-success"><i class="fas fa-check-circle"></i></div><div class="stat-info"><div class="stat-value">${resolvedComplaints}</div><div class="stat-label">फर्छ्यौट भएका</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showSampleTestingView()"><div class="stat-icon bg-success"><i class="fas fa-flask"></i></div><div class="stat-info"><div class="stat-value">${totalSampleTests}</div><div class="stat-label">कूल नमूना परीक्षण</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showSampleTestingView({status: 'progress'})"><div class="stat-icon bg-info"><i class="fas fa-spinner"></i></div><div class="stat-info"><div class="stat-value">${currentSampleTests}</div><div class="stat-label">चालु परीक्षण</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showSampleTestingView({status: 'completed'})"><div class="stat-icon bg-success"><i class="fas fa-check-circle"></i></div><div class="stat-info"><div class="stat-value">${completedSampleTests}</div><div class="stat-label">सम्पन्न परीक्षण</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showSampleTestingView({period: 'thisMonth'})"><div class="stat-icon bg-secondary"><i class="fas fa-calendar-alt"></i></div><div class="stat-info"><div class="stat-value">${monthlySampleTests}</div><div class="stat-label">यस महिनाको परीक्षण</div><span class="stat-trend trend-up"></span></div></div>
       ` : `
-      <div class="stat-widget pointer" onclick="showComplaintsView({status: 'resolved'})"><div class="stat-icon bg-success"><i class="fas fa-check-circle"></i></div><div class="stat-info"><div class="stat-value">${resolvedComplaints}</div><div class="stat-label">फछ्रयौट भएका</div><span class="stat-trend trend-up"></span></div></div>
+      <div class="stat-widget pointer" onclick="showComplaintsView({status: 'resolved'})"><div class="stat-icon bg-success"><i class="fas fa-check-circle"></i></div><div class="stat-info"><div class="stat-value">${resolvedComplaints}</div><div class="stat-label">फर्छ्यौट भएका</div><span class="stat-trend trend-up"></span></div></div>
       <div class="stat-widget pointer" onclick="showThisMonthsComplaints()"><div class="stat-icon bg-secondary"><i class="fas fa-calendar-alt"></i></div><div class="stat-info"><div class="stat-value">${monthlyComplaints}</div><div class="stat-label">यस महिनाका</div><span class="stat-trend trend-up"></span></div></div>
       `}
       <div class="stat-widget pointer" onclick="showComplaintsView({endDate: '${cutoffNepali}'})"><div class="stat-icon" style="background-color: #6f42c1; color: white;"><i class="fas fa-history"></i></div><div class="stat-info"><div class="stat-value">${lastFyComplaints}</div><div class="stat-label">गत आ.व.को जिम्मेवारी</div><span class="stat-trend trend-down"></span></div></div>
@@ -11788,7 +11788,7 @@ function showShakhaDashboard() {
                 <tr class="${getComplaintAgeClass(complaint)}">
                   <td data-label="दर्ता नं">${complaint.id}</td><td data-label="दर्ता मिति">${complaint.date}</td><td data-label="उजुरकर्ता">${complaint.complainant}</td><td data-label="विपक्षी">${complaint.accused || '-'}</td>
                   <td data-label="उजुरीको संक्षिप्त विवरण" class="text-limit">${(complaint.description || '').substring(0, 50)}...</td>
-                  <td data-label="उजुरीको स्थिति"><span class="status-badge ${complaint.status === 'resolved' ? 'status-resolved' : complaint.status === 'pending' ? 'status-pending' : 'status-progress'}">${complaint.status === 'resolved' ? 'फछ्रयौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु'}</span></td>
+                  <td data-label="उजुरीको स्थिति"><span class="status-badge ${complaint.status === 'resolved' ? 'status-resolved' : complaint.status === 'pending' ? 'status-pending' : 'status-progress'}">${complaint.status === 'resolved' ? 'फर्छ्यौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु'}</span></td>
                   <td data-label="कार्य"><button class="action-btn" data-action="view" data-id="${complaint.id}" title="हेर्नुहोस्"><i class="fas fa-eye"></i></button></td>
                 </tr>
               `).join('')}
@@ -12102,8 +12102,8 @@ function showComplaintsView(initialFilters = {}) {
       let statusText = 'काम बाँकी';
       let statusClass = 'status-pending';
 
-      if (status === 'resolved' || status === 'फछ्रयौट') {
-        statusText = 'फछ्रयौट';
+      if (status === 'resolved' || status === 'फर्छ्यौट') {
+        statusText = 'फर्छ्यौट';
         statusClass = 'status-resolved';
       } else if (status === 'progress' || status === 'चालु') {
         statusText = 'चालु';
@@ -12209,7 +12209,7 @@ function showComplaintsView(initialFilters = {}) {
                         <option value="">स्थिति (सबै)</option>
                         <option value="pending" ${statusFilter === 'pending' ? 'selected' : ''}>काम बाँकी</option>
                         <option value="progress" ${statusFilter === 'progress' ? 'selected' : ''}>चालु</option>
-                        <option value="resolved" ${statusFilter === 'resolved' ? 'selected' : ''}>फछ्रयौट</option>
+                        <option value="resolved" ${statusFilter === 'resolved' ? 'selected' : ''}>फर्छ्यौट</option>
                     </select>
                     <select class="form-select form-select-sm" id="filterFinalDecisionType" style="min-width: 130px;">
                         <option value="">केन्द्रको निर्णय (सबै)</option>
@@ -12615,7 +12615,7 @@ function showOnlineComplaintsView(initialFilters = {}) {
 
   const content = `
     <div class="filter-bar mb-3">
-      <div class="filter-group"><label class="filter-label">स्थिति:</label><select class="form-select form-select-sm" id="filterOnlineStatus"><option value="">सबै</option><option value="pending" ${initialFilters.status === 'pending' ? 'selected' : ''}>काम बाँकी</option><option value="progress">चालु</option><option value="resolved">फछ्रयौट</option></select></div>
+      <div class="filter-group"><label class="filter-label">स्थिति:</label><select class="form-select form-select-sm" id="filterOnlineStatus"><option value="">सबै</option><option value="pending" ${initialFilters.status === 'pending' ? 'selected' : ''}>काम बाँकी</option><option value="progress">चालु</option><option value="resolved">फर्छ्यौट</option></select></div>
       <div class="filter-group"><input type="text" class="form-control form-control-sm" placeholder="खोज्नुहोस्..." id="searchOnlineText" value="${initialFilters.search || ''}" /></div>
       <button class="btn btn-primary btn-sm" onclick="filterOnlineComplaints()">खोज्नुहोस्</button>
       <button class="btn btn-success btn-sm" onclick="exportToExcel('online')"><i class="fas fa-file-excel"></i> Excel</button>
@@ -12994,7 +12994,7 @@ function editOnlineComplaint(id) {
       </div>
       <div class="d-grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem;">
         <div class="form-group"><label class="form-label">विपक्षी</label><input type="text" class="form-control" id="oc_accused" value="${c.accused || ''}" /></div>
-        <div class="form-group"><label class="form-label">स्थिति</label><select class="form-select" id="oc_status"><option value="pending" ${String(c.status || '').toLowerCase() === 'pending' ? 'selected' : ''}>काम बाँकी</option><option value="progress" ${String(c.status || '').toLowerCase() === 'progress' ? 'selected' : ''}>चालु</option><option value="resolved" ${String(c.status || '').toLowerCase() === 'resolved' ? 'selected' : ''}>फछ्रयौट</option></select></div>
+        <div class="form-group"><label class="form-label">स्थिति</label><select class="form-select" id="oc_status"><option value="pending" ${String(c.status || '').toLowerCase() === 'pending' ? 'selected' : ''}>काम बाँकी</option><option value="progress" ${String(c.status || '').toLowerCase() === 'progress' ? 'selected' : ''}>चालु</option><option value="resolved" ${String(c.status || '').toLowerCase() === 'resolved' ? 'selected' : ''}>फर्छ्यौट</option></select></div>
       </div>
       <div class="form-group"><label class="form-label">उजुरीको विवरण</label><textarea class="form-control" rows="4" id="oc_description">${c.description || ''}</textarea></div>
       <div class="form-group"><label class="form-label">कैफियत</label><textarea class="form-control" rows="2" id="oc_remarks">${c.remarks || ''}</textarea></div>
@@ -13252,7 +13252,7 @@ function showAdminComplaintsView(initialFilters = {}) {
 
   const content = `
     <div class="filter-bar mb-3">
-      <div class="filter-group"><label class="filter-label">स्थिति:</label><select class="form-select form-select-sm" id="filterStatus" onchange="filterAdminComplaints()"><option value="">सबै</option><option value="pending" ${initialFilters.status === 'pending' ? 'selected' : ''}>काम बाँकी</option><option value="progress">चालु</option><option value="resolved">फछ्रयौट</option></select></div>
+      <div class="filter-group"><label class="filter-label">स्थिति:</label><select class="form-select form-select-sm" id="filterStatus" onchange="filterAdminComplaints()"><option value="">सबै</option><option value="pending" ${initialFilters.status === 'pending' ? 'selected' : ''}>काम बाँकी</option><option value="progress">चालु</option><option value="resolved">फर्छ्यौट</option></select></div>
       <div class="filter-group"><input type="text" class="form-control form-control-sm" placeholder="खोज्नुहोस्..." id="searchText" value="${initialFilters.search || ''}" /></div>
       <button class="btn btn-primary btn-sm" onclick="filterAdminComplaints()">खोज्नुहोस्</button>
       <button class="btn btn-success btn-sm" onclick="exportToExcel('hello_sarkar')"><i class="fas fa-file-excel"></i> Excel</button>
@@ -13555,7 +13555,7 @@ function showNewComplaintView() {
             <select class="form-select nvc-select" id="complaintStatus">
               <option value="pending">⏳ काम बाँकी</option>
               <option value="progress">🔄 चालु</option>
-              <option value="resolved">✅ फछ्रयौट</option>
+              <option value="resolved">✅ फर्छ्यौट</option>
             </select>
           </div>
           <!-- कैफियत -->
@@ -14007,7 +14007,7 @@ function showNewHelloSarkarComplaint() {
               <input type="hidden" id="hsAssignedDate" />
             </div>
         </div>
-        <div class="form-group"><label class="form-label">स्थिति</label><select class="form-select" id="hsStatus"><option value="pending">काम बाँकी</option><option value="progress">चालु</option><option value="resolved">फछ्रयौट</option></select></div>
+        <div class="form-group"><label class="form-label">स्थिति</label><select class="form-select" id="hsStatus"><option value="pending">काम बाँकी</option><option value="progress">चालु</option><option value="resolved">फर्छ्यौट</option></select></div>
       </div>
       <div class="form-group"><label class="form-label">कैफियत</label><textarea class="form-control" rows="2" id="hsRemarks" placeholder="कैफियत"></textarea></div>
     </div>
@@ -14058,7 +14058,7 @@ function showNewHotlineComplaint() {
                 <input type="hidden" id="hlAssignedDate" />
               </div>
           </div>
-          <div class="form-group"><label class="form-label">स्थिति</label><select class="form-select" id="hlStatus"><option value="pending">काम बाँकी</option><option value="progress">चालु</option><option value="resolved">फछ्रयौट</option></select></div>
+          <div class="form-group"><label class="form-label">स्थिति</label><select class="form-select" id="hlStatus"><option value="pending">काम बाँकी</option><option value="progress">चालु</option><option value="resolved">फर्छ्यौट</option></select></div>
         </div>
         <div class="form-group"><label class="form-label">कैफियत</label><textarea class="form-control" rows="2" id="hlRemarks" placeholder="कैफियत"></textarea></div>
       </div>
@@ -16259,7 +16259,7 @@ function showReportsView() {
                 <input type="hidden" id="reportEndDate" />
               </div>
             </div>
-            <div class="form-group"><label class="form-label">स्थिति</label><select class="form-select" id="reportStatus"><option value="">सबै</option><option value="pending">काम बाँकी</option><option value="resolved">फछ्रयौट</option></select></div>
+            <div class="form-group"><label class="form-label">स्थिति</label><select class="form-select" id="reportStatus"><option value="">सबै</option><option value="pending">काम बाँकी</option><option value="resolved">फर्छ्यौट</option></select></div>
             <div class="form-group d-flex align-end"><button class="btn btn-primary w-100" onclick="generateCustomReport()">रिपोर्ट जेनरेट गर्नुहोस्</button></div>
           </div>
         </div>
@@ -16350,12 +16350,12 @@ function showShakhaReportsView() {
       <div class="card-body p-0">
         <div class="table-responsive">
           <table class="table">
-            <thead><tr><th>महाशाखा</th><th>कूल उजुरी</th><th>काम बाँकी</th><th>चालु</th><th>फछ्रयौट</th><th>फछ्रयौट दर</th><th>कार्य</th></tr></thead>
+            <thead><tr><th>महाशाखा</th><th>कूल उजुरी</th><th>काम बाँकी</th><th>चालु</th><th>फर्छ्यौट</th><th>फर्छ्यौट दर</th><th>कार्य</th></tr></thead>
             <tbody>
               ${Object.keys(mahashakhaStats).filter(m => m !== 'अन्य' && mahashakhaStats[m].total > 0).map(mahashakha => {
     const stats = mahashakhaStats[mahashakha];
     const resolutionRate = stats.total > 0 ? Math.round((stats.resolved / stats.total) * 100) : 0;
-    return `<tr><td data-label="महाशाखा">${mahashakha}</td><td data-label="कूल उजुरी">${stats.total}</td><td data-label="काम बाँकी"><span class="text-warning">${stats.pending}</span></td><td data-label="चालु"><span class="text-info">${stats.progress}</span></td><td data-label="फछ्रयौट"><span class="text-success">${stats.resolved}</span></td><td data-label="फछ्रयौट दर">${resolutionRate}%</td><td data-label="कार्य"><button class="action-btn" onclick="handleTableActions(event)" data-action="viewMahashakhaDetails" data-id="${mahashakha}" title="विस्तृत हेर्नुहोस्"><i class="fas fa-chart-bar"></i></button></td></tr>`;
+    return `<tr><td data-label="महाशाखा">${mahashakha}</td><td data-label="कूल उजुरी">${stats.total}</td><td data-label="काम बाँकी"><span class="text-warning">${stats.pending}</span></td><td data-label="चालु"><span class="text-info">${stats.progress}</span></td><td data-label="फर्छ्यौट"><span class="text-success">${stats.resolved}</span></td><td data-label="फर्छ्यौट दर">${resolutionRate}%</td><td data-label="कार्य"><button class="action-btn" onclick="handleTableActions(event)" data-action="viewMahashakhaDetails" data-id="${mahashakha}" title="विस्तृत हेर्नुहोस्"><i class="fas fa-chart-bar"></i></button></td></tr>`;
   }).join('')}
             </tbody>
           </table>
@@ -16371,13 +16371,13 @@ function showShakhaReportsView() {
       <div class="card-body p-0">
         <div class="table-responsive">
           <table class="table">
-            <thead><tr><th>शाखा</th><th>कूल उजुरी</th><th>काम बाँकी</th><th>चालु</th><th>फछ्रयौट</th><th>फछ्रयौट दर</th><th>कार्य</th></tr></thead>
+            <thead><tr><th>शाखा</th><th>कूल उजुरी</th><th>काम बाँकी</th><th>चालु</th><th>फर्छ्यौट</th><th>फर्छ्यौट दर</th><th>कार्य</th></tr></thead>
             <tbody>
               ${Object.keys(shakhaStats).filter(shakha => shakha !== 'अन्य').map(shakha => {
     const stats = shakhaStats[shakha];
     const shakhaName = getShakhaName(shakha);
     const resolutionRate = stats.total > 0 ? Math.round((stats.resolved / stats.total) * 100) : 0;
-    return `<tr><td data-label="शाखा">${shakhaName}</td><td data-label="कूल उजुरी">${stats.total}</td><td data-label="काम बाँकी"><span class="text-warning">${stats.pending}</span></td><td data-label="चालु"><span class="text-info">${stats.progress}</span></td><td data-label="फछ्रयौट"><span class="text-success">${stats.resolved}</span></td><td data-label="फछ्रयौट दर">${resolutionRate}%</td><td data-label="कार्य"><button class="action-btn" onclick="handleTableActions(event)" data-action="viewShakhaDetails" data-id="${shakha}" title="विस्तृत हेर्नुहोस्"><i class="fas fa-chart-bar"></i></button></td></tr>`;
+    return `<tr><td data-label="शाखा">${shakhaName}</td><td data-label="कूल उजुरी">${stats.total}</td><td data-label="काम बाँकी"><span class="text-warning">${stats.pending}</span></td><td data-label="चालु"><span class="text-info">${stats.progress}</span></td><td data-label="फर्छ्यौट"><span class="text-success">${stats.resolved}</span></td><td data-label="फर्छ्यौट दर">${resolutionRate}%</td><td data-label="कार्य"><button class="action-btn" onclick="handleTableActions(event)" data-action="viewShakhaDetails" data-id="${shakha}" title="विस्तृत हेर्नुहोस्"><i class="fas fa-chart-bar"></i></button></td></tr>`;
   }).join('')}
             </tbody>
           </table>
@@ -16406,7 +16406,7 @@ function showShakhaReportsView() {
           labels: shakhas,
           datasets: [
             { label: 'काम बाँकी', data: pendingData, backgroundColor: 'rgba(255, 143, 0, 0.8)', borderColor: 'rgba(255, 143, 0, 1)', borderWidth: 1, borderRadius: 5 },
-            { label: 'फछ्रयौट', data: resolvedData, backgroundColor: 'rgba(46, 125, 50, 0.8)', borderColor: 'rgba(46, 125, 50, 1)', borderWidth: 1, borderRadius: 5 }
+            { label: 'फर्छ्यौट', data: resolvedData, backgroundColor: 'rgba(46, 125, 50, 0.8)', borderColor: 'rgba(46, 125, 50, 1)', borderWidth: 1, borderRadius: 5 }
           ]
         };
 
@@ -16452,14 +16452,14 @@ function showSystemReportsView() {
       <div class="card-body">
         <div class="d-grid gap-3 mb-4" style="grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));">
           <div class="infocard" onclick="generatePerformanceReport()"><div class="infocard-icon"><i class="fas fa-chart-line"></i></div><div class="infocard-value">${state.complaints.length}</div><div class="infocard-label">कूल उजुरीहरू</div><div class="text-xs text-success mt-1"></div></div>
-          <div class="infocard" onclick="generateResolutionReport()"><div class="infocard-icon"><i class="fas fa-check-circle"></i></div><div class="infocard-value">${resolutionRate}%</div><div class="infocard-label">फछ्रयौट दर</div><div class="text-xs text-success mt-1"></div></div>
-          <div class="infocard"><div class="infocard-icon"><i class="fas fa-check-double"></i></div><div class="infocard-value">${resolvedCount}</div><div class="infocard-label">फछ्रयौट भएका उजुरी</div><div class="text-xs text-success mt-1"></div></div>
+          <div class="infocard" onclick="generateResolutionReport()"><div class="infocard-icon"><i class="fas fa-check-circle"></i></div><div class="infocard-value">${resolutionRate}%</div><div class="infocard-label">फर्छ्यौट दर</div><div class="text-xs text-success mt-1"></div></div>
+          <div class="infocard"><div class="infocard-icon"><i class="fas fa-check-double"></i></div><div class="infocard-value">${resolvedCount}</div><div class="infocard-label">फर्छ्यौट भएका उजुरी</div><div class="text-xs text-success mt-1"></div></div>
           <div class="infocard" onclick="generateUserActivityReport()"><div class="infocard-icon"><i class="fas fa-users"></i></div><div class="infocard-value">${state.users.length}</div><div class="infocard-label">सक्रिय प्रयोगकर्ता</div><div class="text-xs text-success mt-1"></div></div>
         </div>
         
         <div class="d-grid gap-3" style="grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));">
           <div class="chart-container"><div class="chart-header d-flex justify-between align-center"><h6 class="chart-title">महिना अनुसार उजुरीहरू</h6>${getChartActionsHTML('monthlyTrendChart')}</div><div class="chart-wrapper"><canvas id="monthlyTrendChart"></canvas></div></div>
-          <div class="chart-container"><div class="chart-header d-flex justify-between align-center"><h6 class="chart-title">शाखा अनुसार फछ्रयौट दर</h6>${getChartActionsHTML('resolutionRateChart')}</div><div class="chart-wrapper"><canvas id="resolutionRateChart"></canvas></div></div>
+          <div class="chart-container"><div class="chart-header d-flex justify-between align-center"><h6 class="chart-title">शाखा अनुसार फर्छ्यौट दर</h6>${getChartActionsHTML('resolutionRateChart')}</div><div class="chart-wrapper"><canvas id="resolutionRateChart"></canvas></div></div>
         </div>
         
         <div class="mt-4"><button class="btn btn-primary" onclick="exportSystemReport()"><i class="fas fa-file-pdf"></i> पूर्ण प्रणाली रिपोर्ट डाउनलोड गर्नुहोस्</button></div>
@@ -16603,7 +16603,7 @@ function showSystemReportsView() {
         window.nvcChartsData.resolutionRateChart = {
           labels: shakhas,
           datasets: [{
-            label: 'फछ्रयौट दर (%)',
+            label: 'फर्छ्यौट दर (%)',
             data: rates,
             backgroundColor: 'rgba(46, 125, 50, 0.8)',
             borderColor: 'rgba(46, 125, 50, 1)',
@@ -16617,7 +16617,7 @@ function showSystemReportsView() {
           data: window.nvcChartsData.resolutionRateChart,
           options: {
             responsive: true, maintainAspectRatio: false,
-            scales: { y: { beginAtZero: true, max: 100, title: { display: true, text: 'फछ्रयौट दर (%)' } } }
+            scales: { y: { beginAtZero: true, max: 100, title: { display: true, text: 'फर्छ्यौट दर (%)' } } }
           }
         });
       }
@@ -18168,7 +18168,7 @@ function _viewComplaint(id) {
 
   // अब modal मा देखाउने
   const status = complaint.status || complaint['स्थिति'] || 'pending';
-  const statusText = status === 'resolved' ? 'फछ्रयौट' :
+  const statusText = status === 'resolved' ? 'फर्छ्यौट' :
     status === 'pending' ? 'काम बाँकी' : 'चालु';
 
   const statusClass = status === 'resolved' ? 'status-resolved' :
@@ -18427,7 +18427,7 @@ function editComplaint(id) {
       </div>
 
       <div class="form-group"><label class="form-label">कैफियत</label><input type="text" class="form-control" value="${complaint.remarks || ''}" id="editRemarks" /></div>
-      <div class="form-group"><label class="form-label">स्थिति</label><select class="form-select" id="editStatus"><option value="pending" ${complaint.status === 'pending' ? 'selected' : ''}>काम बाँकी</option><option value="progress" ${complaint.status === 'progress' ? 'selected' : ''}>चालु</option><option value="resolved" ${complaint.status === 'resolved' ? 'selected' : ''}>फछ्रयौट</option></select></div>
+      <div class="form-group"><label class="form-label">स्थिति</label><select class="form-select" id="editStatus"><option value="pending" ${complaint.status === 'pending' ? 'selected' : ''}>काम बाँकी</option><option value="progress" ${complaint.status === 'progress' ? 'selected' : ''}>चालु</option><option value="resolved" ${complaint.status === 'resolved' ? 'selected' : ''}>फर्छ्यौट</option></select></div>
       
       <div class="form-group"><label class="form-label">अन्तिम निर्णयको प्रकार</label><select class="form-select" id="editFinalDecision"><option value="">छान्नुहोस्</option>${['तामेली', 'सुझाव/निर्देशन', 'सतर्क', 'छानविन तथा कारबाही गरी जानकारी दिन लेखी पठाउने', 'अ. दु. अ.आ. मा लेखि पठाउने', 'छानविन तथा कारबाहीका लागि अन्य निकायमा पठाउने', 'अन्य'].map(label => `<option value="${label}" ${normalizeFinalDecisionType(complaint.finalDecision) === label ? 'selected' : ''}>${label}</option>`).join('')}</select></div>
       <div class="form-group">
@@ -18967,11 +18967,11 @@ function viewShakhaDetails(shakha) {
         <div class="text-center p-3 border rounded"><div class="text-large">${shakhaComplaints.length}</div><div class="text-small text-muted">कूल उजुरी</div></div>
         <div class="text-center p-3 border rounded"><div class="text-large text-warning">${pending}</div><div class="text-small text-muted">काम बाँकी</div></div>
         <div class="text-center p-3 border rounded"><div class="text-large text-info">${progress}</div><div class="text-small text-muted">चालु</div></div>
-        <div class="text-center p-3 border rounded"><div class="text-large text-success">${resolved}</div><div class="text-small text-muted">फछ्रयौट</div></div>
-        <div class="text-center p-3 border rounded"><div class="text-large">${resolutionRate}%</div><div class="text-small text-muted">फछ्रयौट दर</div></div>
+        <div class="text-center p-3 border rounded"><div class="text-large text-success">${resolved}</div><div class="text-small text-muted">फर्छ्यौट</div></div>
+        <div class="text-center p-3 border rounded"><div class="text-large">${resolutionRate}%</div><div class="text-small text-muted">फर्छ्यौट दर</div></div>
       </div>
       <div><h6 class="mb-2">हालैका उजुरीहरू</h6><div class="table-responsive" style="max-height: 300px;"><table class="table table-compact"><thead><tr><th>दर्ता नं</th><th>मिति</th><th>उजुरकर्ता</th><th>स्थिति</th></tr></thead><tbody>
-        ${shakhaComplaints.slice(0, 10).map(complaint => `<tr><td data-label="दर्ता नं">${complaint.id}</td><td data-label="मिति">${complaint.date}</td><td data-label="उजुरकर्ता">${complaint.complainant}</td><td data-label="स्थिति"><span class="status-badge ${complaint.status === 'resolved' ? 'status-resolved' : complaint.status === 'pending' ? 'status-pending' : 'status-progress'}">${complaint.status === 'resolved' ? 'फछ्रयौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु'}</span></td></tr>`).join('')}
+        ${shakhaComplaints.slice(0, 10).map(complaint => `<tr><td data-label="दर्ता नं">${complaint.id}</td><td data-label="मिति">${complaint.date}</td><td data-label="उजुरकर्ता">${complaint.complainant}</td><td data-label="स्थिति"><span class="status-badge ${complaint.status === 'resolved' ? 'status-resolved' : complaint.status === 'pending' ? 'status-pending' : 'status-progress'}">${complaint.status === 'resolved' ? 'फर्छ्यौट' : complaint.status === 'pending' ? 'काम बाँकी' : 'चालु'}</span></td></tr>`).join('')}
       </tbody></table></div></div>
     </div>
     <div class="modal-footer"><button class="btn btn-primary" onclick="exportShakhaDetails('${shakha}')">Excel एक्पोर्ट गर्नुहोस्</button></div>
@@ -19042,7 +19042,7 @@ function _renderMonthlyComplaintReport(year, month) {
   const regDate = c => dateOf(c, 'date');
   const decisionDate = c => dateOf(c, 'decisionDate');
   const implementationDate = c => dateOf(c, 'implementationReceivedDate');
-  const resolved = c => c.status === 'resolved' || normalize(c.status) === 'फछ्रयौट';
+  const resolved = c => c.status === 'resolved' || normalize(c.status) === 'फर्छ्यौट';
   const currentFY = c => regDate(c) >= fiscalStart;
   const doneThisMonth = c => resolved(c) && inRange(decisionDate(c), start, nextMonth);
   const resolvedPrevious = source.filter(c => resolved(c) && decisionDate(c) >= fiscalStart && decisionDate(c) < start).length;
@@ -19073,9 +19073,9 @@ function _renderMonthlyComplaintReport(year, month) {
     return `<tr><td>${esc(ministry)}</td><td>${esc(val(items[0], 'mahashakha', 'महाशाखा') || (MAHASHAKHA_STRUCTURE ? Object.keys(MAHASHAKHA_STRUCTURE).find(k => MAHASHAKHA_STRUCTURE[k].includes(user.shakha)) : '') || '-')}</td><td>${esc(branch)}</td><td>${items.filter(c => !regDate(c) || regDate(c) < cutoff).length}</td><td>${items.filter(c => regDate(c) >= fiscalStart && regDate(c) < start).length}</td><td>${items.filter(c => inRange(regDate(c), start, nextMonth)).length}</td><td>${items.filter(c => regDate(c) >= fiscalStart).length}</td><td>${items.length}</td><td>${items.filter(c => resolved(c) && decisionDate(c) >= fiscalStart && decisionDate(c) < start).length}</td><td>${resolvedThisMonth}</td><td>${items.filter(resolved).length}</td><td>${items.length - items.filter(resolved).length}</td><td>${attention}</td><td>${sugPrev}</td><td>${sugNow}</td><td>${sugPrev + sugNow}</td><td>${items.filter(c => category(c, 'सुझाव/निर्देशन') && inRange(implementationDate(c), fiscalStart, start)).length}</td><td>${items.filter(c => category(c, 'सुझाव/निर्देशन') && inRange(implementationDate(c), start, nextMonth)).length}</td><td>${items.filter(c => category(c, 'सुझाव/निर्देशन') && inRange(implementationDate(c), fiscalStart, nextMonth)).length}</td><td>${items.filter(c => category(c, 'अ.दु.अ.आ. मा लेखि पठाउने') && inRange(decisionDate(c), start, nextMonth)).length}</td><td>${other}</td><td>${items.filter(c => ['pending','progress','चालु','काम बाँकी'].includes(c.status)).length}</td><td>-</td></tr>`;
   }).join('');
   const summaryHead = `<thead>
-    <tr><th class="vertical" rowspan="3">निकाय</th><th class="vertical" rowspan="3">महाशाखा</th><th class="vertical" rowspan="3">शाखा</th><th class="vertical" rowspan="3">२०६३ असार मसान्तसम्मबाट अ.ल्या.</th><th colspan="4">उजुरीको सङ्ख्या</th><th colspan="3">फछ्रयौट उजुरी सङ्ख्या</th><th class="vertical" rowspan="3">फछ्रयौट हुन बाँकी सङ्ख्या</th><th colspan="9">जम्मा फछ्रयौट मध्ये</th><th class="vertical" rowspan="3">२०८३ ${esc(monthName)} मसान्तसम्म बाँकी रहेका उजुरी</th><th class="vertical" rowspan="3">कैफियत</th></tr>
+    <tr><th class="vertical" rowspan="3">निकाय</th><th class="vertical" rowspan="3">महाशाखा</th><th class="vertical" rowspan="3">शाखा</th><th class="vertical" rowspan="3">२०६३ असार मसान्तसम्मबाट अ.ल्या.</th><th colspan="4">उजुरीको सङ्ख्या</th><th colspan="3">फर्छ्यौट उजुरी सङ्ख्या</th><th class="vertical" rowspan="3">फर्छ्यौट हुन बाँकी सङ्ख्या</th><th colspan="9">जम्मा फर्छ्यौट मध्ये</th><th class="vertical" rowspan="3">२०८३ ${esc(monthName)} मसान्तसम्म बाँकी रहेका उजुरी</th><th class="vertical" rowspan="3">कैफियत</th></tr>
     <tr><th class="vertical" rowspan="2">अघिल्लो महिनासम्मको</th><th class="vertical" rowspan="2">यस महिनाको</th><th class="vertical" rowspan="2">चालु आवको जम्मा</th><th class="vertical" rowspan="2">जम्मा उजुरी सङ्ख्या</th><th colspan="3">आ.व. ${esc(fiscalYearLabel)}</th><th class="vertical" rowspan="2">ध्यानाकर्षण / सतर्क</th><th colspan="3">सुझाव / निर्देशन</th><th colspan="3">सुझाव निर्देशन कार्यान्वयनको जानकारी</th><th class="vertical" rowspan="2">अ.दु.अ.आ. मा पठाई तामेली</th><th class="vertical" rowspan="2">अन्य तामेली</th></tr>
-    <tr><th class="vertical">अघिल्लो महिनासम्मको</th><th class="vertical">यस महिनाको</th><th class="vertical">जम्मा फछ्रयौट सङ्ख्या</th><th class="vertical">अघिल्लो महिनासम्मको</th><th class="vertical">यस महिनाको</th><th class="vertical">जम्मा</th><th class="vertical">अघिल्लो महिनासम्मको</th><th class="vertical">यस महिनाको</th><th class="vertical">जम्मा</th></tr>
+    <tr><th class="vertical">अघिल्लो महिनासम्मको</th><th class="vertical">यस महिनाको</th><th class="vertical">जम्मा फर्छ्यौट सङ्ख्या</th><th class="vertical">अघिल्लो महिनासम्मको</th><th class="vertical">यस महिनाको</th><th class="vertical">जम्मा</th><th class="vertical">अघिल्लो महिनासम्मको</th><th class="vertical">यस महिनाको</th><th class="vertical">जम्मा</th></tr>
   </thead>`;
   const summaryTotals = [legacyCount, source.filter(c => regDate(c) >= fiscalStart && regDate(c) < start).length, source.filter(c => inRange(regDate(c), start, nextMonth)).length, fyCount, all, resolvedPrevious, resolvedCurrent, source.filter(resolved).length, all - source.filter(resolved).length,
     source.filter(c => category(c, 'सतर्क') && inRange(decisionDate(c), start, nextMonth)).length,
@@ -19145,7 +19145,7 @@ function generateSummaryReport() {
 
   const summaryData = [{
     'कूल उजुरी': total, 'काम बाँकी': pending, 'चालु': progress,
-    'फछ्रयौट': resolved, 'फछ्रयौट दर': total > 0 ? Math.round((resolved / total) * 100) + '%' : '0%',
+    'फर्छ्यौट': resolved, 'फर्छ्यौट दर': total > 0 ? Math.round((resolved / total) * 100) + '%' : '0%',
     'औसत प्रतिक्रिया समय': ' दिन', 'सक्रिय शाखाहरू': '', 'महिनाको वृद्धि': '%'
   }];
 
@@ -19206,7 +19206,7 @@ function generateReport(reportName, data) {
 }
 
 function generatePerformanceReport() { showToast('प्रदर्शन रिपोर्ट तयार हुँदैछ...', 'info'); }
-function generateResolutionReport() { showToast('फछ्रयौट रिपोर्ट तयार हुँदैछ...', 'info'); }
+function generateResolutionReport() { showToast('फर्छ्यौट रिपोर्ट तयार हुँदैछ...', 'info'); }
 function generateTimelinessReport() { showToast('समयानुसार रिपोर्ट तयार हुँदैछ...', 'info'); }
 function generateUserActivityReport() { showToast('प्रयोगकर्ता गतिविधि रिपोर्ट तयार हुँदैछ...', 'info'); }
 function exportSystemReport() { showToast('प्रणाली रिपोर्ट डाउनलोड हुँदैछ...', 'info'); }
@@ -19914,7 +19914,7 @@ function _renderHotspotMapMarkers({ map, complaints, focusDistrict = null }) {
         content += `<tr><td colspan="4" class="text-center">उजुरी छैन</td></tr>`;
       } else {
         districtComplaints.forEach(c => {
-          const statusText = c.status === 'resolved' ? 'फछ्रयौट' : c.status === 'progress' ? 'चालु' : 'बाँकी';
+          const statusText = c.status === 'resolved' ? 'फर्छ्यौट' : c.status === 'progress' ? 'चालु' : 'बाँकी';
           const statusClass = c.status === 'resolved' ? 'text-success' : c.status === 'progress' ? 'text-primary' : 'text-warning';
           content += `<tr>
                        <td>${c.id}</td>
@@ -20681,7 +20681,7 @@ function renderChoroplethMap(geoJsonData, complaints, mapViewType, provinceSelec
           content += `<tr><td colspan="4" class="text-center">उजुरी छैन</td></tr>`;
         } else {
           regionComplaints.forEach(c => {
-            const statusText = c.status === 'resolved' ? 'फछ्रयौट' : c.status === 'progress' ? 'चालु' : 'बाँकी';
+            const statusText = c.status === 'resolved' ? 'फर्छ्यौट' : c.status === 'progress' ? 'चालु' : 'बाँकी';
             const statusClass = c.status === 'resolved' ? 'text-success' : c.status === 'progress' ? 'text-primary' : 'text-warning';
             content += `<tr>
                          <td>${c.id}</td>

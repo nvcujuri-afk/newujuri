@@ -54,7 +54,7 @@
       if (/(नमस्ते|hello|hi|namaste|नमस्कार)/.test(input)) return 'नमस्ते! म NVC AI सहायक हुँ।';
       if (/(कति|how many|count|kati)/.test(input) && /(बाँकी|pending|remaining|banki)/.test(input)){
         const pending = (state.complaints||[]).filter(c=>c.status==='pending').length;
-        return `हाल प्रणालीमा <strong>${pending}</strong> वटा उजुरी फछ्रयौट हुन बाँकी छन्।`;
+        return `हाल प्रणालीमा <strong>${pending}</strong> वटा उजुरी फर्छ्यौट हुन बाँकी छन्।`;
       }
       return 'माफ गर्नुहोस् — म त्यो प्रश्न बुझ्न सकेन।';
     }

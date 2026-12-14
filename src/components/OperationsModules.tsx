@@ -139,7 +139,7 @@ export function TechnicalProjectsView({
             <option value="all">सबै अवस्था</option>
             <option value="pending">काम बाँकी</option>
             <option value="progress">चालु</option>
-            <option value="resolved">फछ्रयौट</option>
+            <option value="resolved">फर्छ्यौट</option>
           </select>
         </div>
 
@@ -289,7 +289,7 @@ export function TechnicalProjectsView({
               >
                 <option value="pending">काम बाँकी</option>
                 <option value="progress">चालु</option>
-                <option value="resolved">फछ्रयौट</option>
+                <option value="resolved">फर्छ्यौट</option>
               </select>
             </div>
           </div>

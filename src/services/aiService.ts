@@ -145,7 +145,7 @@ export function buildComplaintsContextSummary(complaints: Complaint[]): string {
     .map(([k, v]) => `${k}: ${v}`)
     .join(', ');
 
-  return `कुल उजुरी: ${total}, काम बाँकी: ${pending}, चालु: ${progress}, फछ्रयौट: ${resolved}। प्रमुख शाखाहरू: ${
+  return `कुल उजुरी: ${total}, काम बाँकी: ${pending}, चालु: ${progress}, फर्छ्यौट: ${resolved}। प्रमुख शाखाहरू: ${
     topShakhas || 'उपलब्ध छैन'
   }। प्रमुख जिल्लाहरू: ${topDistricts || 'उपलब्ध छैन'}।`;
 }

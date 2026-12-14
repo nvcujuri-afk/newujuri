@@ -229,7 +229,7 @@ export function HotspotMapView({ complaints }: { complaints: Complaint[] }) {
             <option value="all">सबै अवस्था</option>
             <option value="pending">काम बाँकी</option>
             <option value="progress">चालु</option>
-            <option value="resolved">फछ्रयौट</option>
+            <option value="resolved">फर्छ्यौट</option>
           </select>
           {geoStatus === 'fallback' && (
             <button
@@ -409,7 +409,7 @@ export function HotspotMapView({ complaints }: { complaints: Complaint[] }) {
                     </div>
                     <p className="mt-1 text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
                       बाँकी {latinToDevanagari(stat.pending)} · चालु {latinToDevanagari(stat.progress)} ·
-                      फछ्रयौट {latinToDevanagari(stat.resolved)}
+                      फर्छ्यौट {latinToDevanagari(stat.resolved)}
                     </p>
                   </button>
                 );

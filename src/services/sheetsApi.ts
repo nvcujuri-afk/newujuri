@@ -70,7 +70,7 @@ function makeAccessor(row: Record<string, unknown>) {
 export function normalizeStatusCode(raw?: string | null): ComplaintStatus {
   const s = String(raw || '').trim().toLowerCase();
   if (!s) return 'pending';
-  if (s === 'resolved' || s === 'closed' || /फछ्रयौट|फछ्र्यौट|फछर्यौट/.test(s)) return 'resolved';
+  if (s === 'resolved' || s === 'closed' || /फर्छ्यौट|फछ्र्यौट|फछर्यौट/.test(s)) return 'resolved';
   if (s === 'progress' || s === 'in progress' || s === 'chalu' || /चालु|चालू/.test(s)) return 'progress';
   return 'pending';
 }
