@@ -17,12 +17,14 @@ import {
 import type {
   Complaint,
   EmployeeMonitoringRecord,
+  FiscalYearFilter,
   Investigation,
   NavTabId,
   Project,
   TechnicalExaminer,
   User,
 } from '../types/nvc';
+import { normalizeStatusCode } from '../services/sheetsApi';
 import {
   DAYS_IN_BS_MONTH,
   FISCAL_MONTH_ORDER,
@@ -36,12 +38,19 @@ import {
 } from '../utils/nepaliCalendar';
 import { canAccessTechnicalModules } from '../data/nepalData';
 import { classifyComplaintCategory } from '../utils/complaintCategory';
+import {
+  calculateResolvedComplaintCount,
+  calculateFiscalComplaintStats,
+  getDashboardComplaintStatus,
+  hasValidComplaintRegistrationDate,
+} from '../utils/dashboardComplaintStats';
 import { EmptyState, StatusLabel, TableSkeleton } from './ui/Primitives';
 
 interface DashboardOverviewProps {
   user: User;
   complaints: Complaint[];
   allComplaints: Complaint[];
+  fiscalYear: FiscalYearFilter;
   employeeMonitoring: EmployeeMonitoringRecord[];
   projects: Project[];
   examiners: TechnicalExaminer[];
@@ -222,6 +231,7 @@ export function DashboardOverview({
   user,
   complaints,
   allComplaints,
+  fiscalYear,
   employeeMonitoring,
   projects,
   examiners,
@@ -243,21 +253,23 @@ export function DashboardOverview({
   const currentMonthKey = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
 
   const adminStats = useMemo(() => {
+    const selectedFiscalStats = calculateFiscalComplaintStats(allComplaints, fiscalYear);
     const registrationDate = (complaint: Complaint) =>
       normalizeDateToBSISO(
         complaint.date || complaint.dateNepali || complaint.entryDate || complaint.createdAt
       );
     const currentFiscalComplaints = allComplaints.filter((complaint) => {
       const date = registrationDate(complaint);
-      return date >= currentFiscalYearStart && date <= todayBs;
+      return hasValidComplaintRegistrationDate(complaint) && date >= currentFiscalYearStart;
     });
     const previousFiscalResponsibility = allComplaints.filter((complaint) => {
       const date = registrationDate(complaint);
-      return (
-        date >= previousFiscalYearStart &&
-        date <= previousFiscalYearEnd &&
-        complaint.status !== 'resolved'
-      );
+      if (!hasValidComplaintRegistrationDate(complaint) || date >= currentFiscalYearStart) {
+        return false;
+      }
+      if (normalizeStatusCode(String(complaint.status)) !== 'resolved') return true;
+      const decisionDate = normalizeDateToBSISO(complaint.decisionDate);
+      return decisionDate > currentFiscalYearStart;
     });
     const thisMonthComplaints = allComplaints.filter((complaint) =>
       registrationDate(complaint).startsWith(currentMonthKey)
@@ -266,31 +278,52 @@ export function DashboardOverview({
       normalizeDateToBSISO(record.date).startsWith(currentMonthKey)
     );
 
-    return {
+    const baseStats = {
       totalMonitoring: employeeMonitoring.length,
       thisMonthMonitoring: thisMonthMonitoring.length,
-      totalComplaints: allComplaints.length,
-      previousFiscalResponsibility: previousFiscalResponsibility.length,
-      currentFiscalComplaints: currentFiscalComplaints.length,
+      totalComplaints:
+        selectedFiscalStats?.totalComplaints ??
+        previousFiscalResponsibility.length + currentFiscalComplaints.length,
+      previousFiscalResponsibility:
+        selectedFiscalStats?.previousFiscalResponsibility ?? previousFiscalResponsibility.length,
+      currentFiscalComplaints:
+        selectedFiscalStats?.currentFiscalComplaints ?? currentFiscalComplaints.length,
       thisMonthComplaints: thisMonthComplaints.length,
-      progress: allComplaints.filter((complaint) => complaint.status === 'progress').length,
-      resolved: allComplaints.filter((complaint) => complaint.status === 'resolved').length,
-      pending: allComplaints.filter((complaint) => complaint.status === 'pending').length,
+      progress:
+        selectedFiscalStats?.progress ??
+        allComplaints.filter(
+          (complaint) =>
+            hasValidComplaintRegistrationDate(complaint) &&
+            getDashboardComplaintStatus(complaint) === 'progress'
+        ).length,
+      pending:
+        selectedFiscalStats?.pending ??
+        allComplaints.filter(
+          (complaint) =>
+            hasValidComplaintRegistrationDate(complaint) &&
+            getDashboardComplaintStatus(complaint) === 'pending'
+        ).length,
       projects: projects.length,
       examiners: examiners.length,
       investigations: investigations.length,
+    };
+    return {
+      ...baseStats,
+      resolved: calculateResolvedComplaintCount(
+        baseStats.totalComplaints,
+        baseStats.progress,
+        baseStats.pending
+      ),
     };
   }, [
     allComplaints,
     currentFiscalYearStart,
     currentMonthKey,
+    fiscalYear,
     employeeMonitoring,
     examiners.length,
     investigations.length,
-    previousFiscalYearEnd,
-    previousFiscalYearStart,
     projects.length,
-    todayBs,
   ]);
 
   const stats = useMemo(() => {
@@ -403,6 +436,12 @@ export function DashboardOverview({
 
   const categoryChartEntries = categoryBreakdown.slice(0, 6);
   const hotspotChartEntries = topHotspots.slice(0, 6);
+  const selectedFiscalYearLabel =
+    fiscalYear === '2082_83'
+      ? '२०८२/८३'
+      : fiscalYear === '2083_84'
+        ? '२०८३/८४'
+        : '';
   const adminStatCards = [
     {
       label: 'कुल कार्यालय अनुगमन',
@@ -424,7 +463,7 @@ export function DashboardOverview({
     {
       label: 'कुल उजुरीहरू',
       value: adminStats.totalComplaints,
-      hint: 'दर्ता भएका सबै उजुरी',
+      hint: 'गत जिम्मेवारी र यस आ.व.का उजुरी',
       icon: FileText,
       iconBackgroundClassName: 'bg-blue-600',
       onClick: () => onNavigateTab('complaints', { status: '', allFiscalYears: true }),
@@ -432,7 +471,10 @@ export function DashboardOverview({
     {
       label: 'गत आ.व.को जिम्मेवारी',
       value: adminStats.previousFiscalResponsibility,
-      hint: 'गत आ.व.का फछ्र्यौट हुन बाँकी',
+      hint:
+        fiscalYear === '2082_83'
+          ? '२०८२-०४-०१ अघि दर्ता'
+          : 'पुराना दर्ता: बाँकी वा यस आ.व.मा फर्छ्यौट',
       icon: History,
       iconBackgroundClassName: 'bg-violet-600',
       onClick: () =>
@@ -446,7 +488,9 @@ export function DashboardOverview({
     {
       label: 'यस आ.व.का उजुरी',
       value: adminStats.currentFiscalComplaints,
-      hint: `आ.व. ${latinToDevanagari(currentFiscalYearStart.slice(0, 4))} देखि`,
+      hint: selectedFiscalYearLabel
+        ? `आ.व. ${selectedFiscalYearLabel}`
+        : `आ.व. ${latinToDevanagari(currentFiscalYearStart.slice(0, 4))} देखि`,
       icon: CalendarDays,
       iconBackgroundClassName: 'bg-sky-500',
       onClick: () =>

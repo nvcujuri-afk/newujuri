@@ -211,6 +211,7 @@ export function formatComplaintFromSheet(raw: Record<string, unknown>): Complain
     shakha,
     mahashakha,
     status: normalizeStatusCode(get('status', 'स्थिति')),
+    statusRaw: get('status', 'स्थिति'),
     committeeDecision: get('committeeDecision', 'proposedDecision', 'समितिको निर्णय', 'प्रस्तावित निर्णय'),
     decision: get('decision', 'अन्तिम निर्णय', 'निर्णय'),
     decisionDate: normalizeDateToBSISO(get('decisionDate', 'निर्णय मिति')),

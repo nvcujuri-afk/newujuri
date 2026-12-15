@@ -208,7 +208,7 @@ export const COMMITTEE_DECISION_OPTIONS: string[] = [
 export const COMPLAINT_SOURCES: Array<{ value: string; label: string }> = [
   { value: 'internal', label: 'आन्तरिक दर्ता' },
   { value: 'hello_sarkar', label: 'हेल्लो सरकार' },
-  { value: 'hotline', label: 'हटलाइन (टोल फ्री)' },
+  { value: 'hotline', label: 'हटलाइन' },
   { value: 'online', label: 'अनलाइन उजुरी' },
   { value: 'letter', label: 'पत्र / हुलाक' },
   { value: 'email', label: 'इमेल' },

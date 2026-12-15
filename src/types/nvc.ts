@@ -27,6 +27,7 @@ export interface Complaint {
   shakha: string;
   mahashakha: string;
   status: ComplaintStatus;
+  statusRaw?: string;
   committeeDecision?: string;
   decision?: string;
   decisionDate?: string;

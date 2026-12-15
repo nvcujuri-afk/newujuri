@@ -845,6 +845,7 @@ export default function App() {
               user={user}
               complaints={fiscalFilteredComplaints}
               allComplaints={complaints}
+              fiscalYear={fiscalYear}
               employeeMonitoring={empMonitoring}
               projects={projects}
               examiners={examiners}
