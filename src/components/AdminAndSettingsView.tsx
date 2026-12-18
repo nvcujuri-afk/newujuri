@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { KeyRound, Moon, Plus, RefreshCw, Shield, Sun, Trash2, Users } from 'lucide-react';
-import { ACTIVE_SHAKHA_CODES, MAHASHAKHA, SHAKHA } from '../data/nepalData';
+import { ACTIVE_SHAKHA_CODES, MAHASHAKHA, SHAKHA, parentMahashakhaForShakha } from '../data/nepalData';
 import type { AuditLog, User, UserRole } from '../types/nvc';
 import { getFromGoogleSheets, postToGoogleSheets } from '../services/sheetsApi';
 import { Modal } from './ui/Primitives';
@@ -21,6 +21,11 @@ export function UsersView({
     shakha?: string;
     mahashakha?: string;
     password?: string;
+    employeeId?: string;
+    post?: string;
+    responsibilityStartDate?: string;
+    responsibilityEndDate?: string;
+    status?: 'active' | 'inactive';
   }) => Promise<void>;
   onDeleteUser: (username: string) => Promise<void>;
 }) {
@@ -34,6 +39,9 @@ export function UsersView({
   const [shakha, setShakha] = useState<string>(SHAKHA.COMPLAINT_MANAGEMENT);
   const [mahashakha, setMahashakha] = useState<string>(MAHASHAKHA.ADMIN_MONITORING);
   const [password, setPassword] = useState('');
+  const [employeeId, setEmployeeId] = useState('');
+  const [post, setPost] = useState('');
+  const [responsibilityStartDate, setResponsibilityStartDate] = useState('');
 
   const openNew = () => {
     setUsername('');
@@ -42,6 +50,9 @@ export function UsersView({
     setShakha(SHAKHA.COMPLAINT_MANAGEMENT);
     setMahashakha(MAHASHAKHA.ADMIN_MONITORING);
     setPassword('');
+    setEmployeeId('');
+    setPost('');
+    setResponsibilityStartDate('');
     setModalOpen(true);
   };
 
@@ -53,9 +64,12 @@ export function UsersView({
         username: username.trim(),
         name: name.trim(),
         role,
-        shakha: role === 'shakha' ? shakha : undefined,
-        mahashakha: role === 'mahashakha' ? mahashakha : undefined,
+        shakha: role === 'shakha' || role === 'officer' ? shakha : undefined,
+        mahashakha: role === 'mahashakha' || role === 'officer' ? mahashakha : undefined,
         password: password || undefined,
+        employeeId: role === 'officer' ? employeeId : undefined,
+        post: role === 'officer' ? post : undefined,
+        responsibilityStartDate: role === 'officer' ? responsibilityStartDate : undefined,
       });
       setModalOpen(false);
     } finally {
@@ -113,7 +127,9 @@ export function UsersView({
                       ? 'प्रशासक'
                       : u.role === 'mahashakha'
                         ? 'महाशाखा'
-                        : 'शाखा'}
+                        : u.role === 'officer'
+                          ? 'अधिकृत'
+                          : 'शाखा'}
                   </td>
                   <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
                     {u.shakha || u.mahashakha || 'केन्द्र'}
@@ -169,6 +185,7 @@ export function UsersView({
               >
                 <option value="shakha">शाखा</option>
                 <option value="mahashakha">महाशाखा</option>
+                <option value="officer">अधिकृत</option>
                 <option value="admin">प्रशासक (Admin)</option>
               </select>
             </div>
@@ -197,6 +214,51 @@ export function UsersView({
                   </option>
                 ))}
               </select>
+            </div>
+          )}
+          {role === 'officer' && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium">कर्मचारी सङ्केत नं.</label>
+                <input
+                  value={employeeId}
+                  onChange={(e) => setEmployeeId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">पद</label>
+                <input
+                  value={post}
+                  onChange={(e) => setPost(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">सम्बन्धित शाखा *</label>
+                <select
+                  value={shakha}
+                  onChange={(e) => {
+                    setShakha(e.target.value);
+                    setMahashakha(parentMahashakhaForShakha(e.target.value) || mahashakha);
+                  }}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                >
+                  {ACTIVE_SHAKHA_CODES.map((code) => (
+                    <option key={code} value={SHAKHA[code]}>{SHAKHA[code]}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">जिम्मेवारी सुरु मिति</label>
+                <input
+                  type="text"
+                  value={responsibilityStartDate}
+                  onChange={(e) => setResponsibilityStartDate(e.target.value)}
+                  placeholder="२०८३-०१-०१"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
             </div>
           )}
           {role === 'mahashakha' && (

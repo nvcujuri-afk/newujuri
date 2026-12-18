@@ -137,6 +137,7 @@ export function NewComplaintForm({
     const complaint: Complaint = {
       id: id.trim() || suggestedId,
       date: date || getCurrentNepaliDate(),
+      dateNepali: date || getCurrentNepaliDate(),
       complainant: complainant.trim(),
       accused: accused.trim(),
       description: description.trim(),

@@ -38,7 +38,7 @@ export function PortalEntry({
   onLoginSuccess,
   onNotify,
 }: PortalEntryProps) {
-  const [loginMode, setLoginMode] = useState<'admin' | 'mahashakha' | 'shakha'>('admin');
+  const [loginMode, setLoginMode] = useState<'admin' | 'mahashakha' | 'shakha' | 'officer'>('admin');
   const [selectedMahashakha, setSelectedMahashakha] = useState<string>(MAHASHAKHA.ADMIN_MONITORING);
   const [selectedShakha, setSelectedShakha] = useState<string>(SHAKHA.ADMIN_PLANNING);
   const [username, setUsername] = useState('');
@@ -63,17 +63,20 @@ export function PortalEntry({
         password,
         expectedRole: loginMode,
         expectedMahashakha: loginMode === 'mahashakha' ? selectedMahashakha : undefined,
-        expectedShakha: loginMode === 'shakha' ? selectedShakha : undefined,
+        expectedShakha: loginMode === 'shakha' || loginMode === 'officer' ? selectedShakha : undefined,
       });
 
       if (res.success && res.user) {
         const rawUser = res.user as User & { shakha?: string; mahashakha?: string };
         const role = rawUser.role || loginMode;
-        const userShakha = role === 'shakha' ? canonicalShakha(rawUser.shakha || selectedShakha) : '';
+        const userShakha =
+          role === 'shakha' || role === 'officer'
+            ? canonicalShakha(rawUser.shakha || selectedShakha)
+            : '';
         const userMahashakha =
           role === 'mahashakha'
             ? canonicalMahashakha(rawUser.mahashakha || selectedMahashakha)
-            : role === 'shakha'
+            : role === 'shakha' || role === 'officer'
               ? canonicalMahashakha(rawUser.mahashakha) || parentMahashakhaForShakha(userShakha)
               : '';
 
@@ -237,12 +240,13 @@ export function PortalEntry({
             </div>
 
             {/* Role Segmented Switch */}
-            <div className="mt-5 grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+            <div className="mt-5 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 sm:grid-cols-4 dark:bg-slate-800">
               {(
                 [
                   { id: 'admin', label: 'प्रशासक' },
                   { id: 'mahashakha', label: 'महाशाखा' },
                   { id: 'shakha', label: 'शाखा' },
+                  { id: 'officer', label: 'अधिकृत' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -280,7 +284,7 @@ export function PortalEntry({
                 </div>
               )}
 
-              {loginMode === 'shakha' && (
+              {(loginMode === 'shakha' || loginMode === 'officer') && (
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                     शाखा छान्नुहोस्

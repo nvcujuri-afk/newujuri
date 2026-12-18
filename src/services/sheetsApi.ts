@@ -26,24 +26,47 @@ import { getCurrentNepaliDate, normalizeDateToBSISO } from '../utils/nepaliCalen
 
 export const SHEETS_CONFIG = {
   WEB_APP_URL:
-    'https://script.google.com/macros/s/AKfycbz0JRvGIuhh8HEoNcaUcqe1g24R2lB1Ge-Wn3HJszYC0CL-qy1FFCgkwkjC7htBWrFYBg/exec',
+    (import.meta.env.VITE_GOOGLE_SHEETS_URL as string | undefined)?.trim() ||
+    'https://script.google.com/macros/s/AKfycbyOcRa1kQTUfbc4APSGg8PKgQTnKl9Ec14dfpTAKBl3AwPLdiDWlQ8w6L5UaAApR1zNDA/exec',
   API_KEY: 'nvc2026secretkey',
   TIMEOUT: 45000,
 };
 
 let activeSessionToken = '';
 
+export function isUsableSessionToken(token: string): boolean {
+  if (!token) return false;
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  try {
+    const padded = parts[0].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(padded + '='.repeat((4 - (padded.length % 4)) % 4))) as {
+      expires?: number;
+    };
+    return Boolean(payload.expires && Number(payload.expires) > Date.now());
+  } catch {
+    return false;
+  }
+}
+
 export function setApiSessionToken(token?: string) {
-  activeSessionToken = token || '';
+  const nextToken = token || '';
+  activeSessionToken = isUsableSessionToken(nextToken) ? nextToken : '';
 }
 
 function getSessionToken(): string {
-  if (activeSessionToken) return activeSessionToken;
+  if (isUsableSessionToken(activeSessionToken)) return activeSessionToken;
+  activeSessionToken = '';
   try {
     const raw = localStorage.getItem('nvc_session');
     if (raw) {
       const parsed = JSON.parse(raw) as { user?: { sessionToken?: string } };
-      if (parsed?.user?.sessionToken) return parsed.user.sessionToken;
+      const storedToken = parsed?.user?.sessionToken || '';
+      if (isUsableSessionToken(storedToken)) {
+        activeSessionToken = storedToken;
+        return storedToken;
+      }
+      localStorage.removeItem('nvc_session');
     }
   } catch {
     // ignore storage errors
@@ -95,6 +118,11 @@ export async function getFromGoogleSheets<T = unknown>(
   message?: string;
   user?: User;
   sessionToken?: string;
+  count?: number;
+  rawDataRows?: number;
+  populatedDataRows?: number;
+  scopedCount?: number;
+  role?: string;
 }> {
   const query = new URLSearchParams();
   query.set('action', action);
@@ -233,6 +261,16 @@ export function formatComplaintFromSheet(raw: Record<string, unknown>): Complain
     ward: get('ward', 'वडा'),
     ministry: get('ministry', 'मन्त्रालय/निकाय', 'organization', 'निकाय'),
     createdBy: get('createdBy', 'सिर्जना गर्ने'),
+    assignedTo: get('assignedTo', 'assigned_to', 'जिम्मेवारी प्राप्त अधिकृत'),
+    assignedBy: get('assignedBy', 'assigned_by', 'जिम्मेवारी दिने अधिकृत'),
+    assignedAt: normalizeDateToBSISO(get('assignedAt', 'assigned_at', 'जिम्मेवारी मिति')),
+    assignmentStatus: (get('assignmentStatus', 'assignment_status', 'जिम्मेवारी अवस्था') || 'active') as Complaint['assignmentStatus'],
+    complexityLevel: (get('complexityLevel', 'complexity_level', 'जटिलता') || 'low') as Complaint['complexityLevel'],
+    complexityWeight: Number(get('complexityWeight', 'complexity_weight') || 1),
+    deadline: normalizeDateToBSISO(get('deadline', 'timeLimit', 'समयसीमा')),
+    disposedAt: normalizeDateToBSISO(get('disposedAt', 'disposed_at', 'फर्छ्यौट मिति')),
+    reassignmentReason: get('reassignmentReason', 'reassignment_reason', 'हस्तान्तरण कारण'),
+    externalDependency: get('externalDependency', 'external_dependency') as Complaint['externalDependency'],
     createdAt: get('createdAt', 'सिर्जना मिति', 'entryDate', 'Entry Date'),
     updatedBy: get('updatedBy', 'अपडेट गर्ने'),
     updatedAt: get('updatedAt', 'अपडेट मिति'),

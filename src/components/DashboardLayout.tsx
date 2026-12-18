@@ -70,6 +70,7 @@ interface DashboardLayoutProps {
 
 const TAB_TITLES: Record<NavTabId, string> = {
   dashboard: 'मुख्य ड्यासबोर्ड',
+  officer_workload: 'अधिकृत कार्यभार तथा प्रदर्शन',
   complaints: 'उजुरी व्यवस्थापन सूची',
   new_complaint: 'नयाँ उजुरी दर्ता',
   hello_sarkar: 'हेल्लो सरकार उजुरी',
@@ -134,6 +135,9 @@ export function DashboardLayout({
       label: 'मुख्य कार्यक्षेत्र',
       items: [
         { id: 'dashboard', label: 'ड्यासबोर्ड', icon: LayoutDashboard },
+        ...(user.role !== 'admin'
+          ? [{ id: 'officer_workload' as NavTabId, label: 'अधिकृत कार्यभार', icon: BarChart3 }]
+          : []),
         { id: 'complaints', label: 'उजुरी सूची', icon: ListChecks, badge: counts.complaints },
         { id: 'new_complaint', label: 'नयाँ उजुरी दर्ता', icon: FilePlus2 },
       ],
@@ -204,7 +208,9 @@ export function DashboardLayout({
       ? 'केन्द्र प्रशासक'
       : user.role === 'mahashakha'
         ? user.mahashakha || 'महाशाखा'
-        : user.shakha || 'शाखा';
+        : user.role === 'officer'
+          ? `${user.name} · अधिकृत`
+          : user.shakha || 'शाखा';
   const isSidebarCollapsed = sidebarCollapsed && !mobileMenuOpen;
   const sidebarBrand = (
     <>

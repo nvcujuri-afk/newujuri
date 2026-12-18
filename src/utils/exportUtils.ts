@@ -35,19 +35,19 @@ export function exportComplaintsToExcel(complaints: Complaint[], filenamePrefix 
     'दर्ता मिति': formatBSDateDisplay(c.date, false),
     'उजुरीकर्ताको नाम': c.complainant || '',
     'विपक्षी': c.accused || '',
+    'उजुरीको संक्षिप्त विवरण': c.description || '',
     'मन्त्रालय/निकाय': c.ministry || '',
     'प्रदेश': c.province || '',
     'जिल्ला': c.district || '',
     'स्थानीय तह': c.location || '',
-    'उजुरीको संक्षिप्त विवरण': c.description || '',
-    'सम्बन्धित शाखा': c.shakha || '',
-    'महाशाखा': c.mahashakha || '',
-    'उजुरीको माध्यम': sourceLabelNepali(c.source),
-    'स्थिति': statusLabelNepali(c.status),
     'समितिको निर्णय': c.committeeDecision || '',
     'अन्तिम निर्णयको प्रकार': c.finalDecision || '',
     'अन्तिम निर्णय': c.decision || '',
     'निर्णय मिति': formatBSDateDisplay(c.decisionDate, false),
+    'सम्बन्धित शाखा': c.shakha || '',
+    'महाशाखा': c.mahashakha || '',
+    'उजुरीको माध्यम': sourceLabelNepali(c.source),
+    'स्थिति': statusLabelNepali(c.status),
     'कैफियत': c.remarks || '',
   }));
 
@@ -145,9 +145,10 @@ export async function exportSelectedComplaintsSamitiPdf(
       <col style="width: 9%;" />
       <col style="width: 13%;" />
       <col style="width: 13%;" />
-      <col style="width: 24%;" />
-      <col style="width: 17%;" />
-      <col style="width: 8%;" />
+      <col style="width: 18%;" />
+      <col style="width: 12%;" />
+      <col style="width: 12%;" />
+      <col style="width: 7%;" />
     </colgroup>
   `;
 
@@ -161,6 +162,7 @@ export async function exportSelectedComplaintsSamitiPdf(
         <th>विपक्षी</th>
         <th>उजुरीको विवरण</th>
         <th>समितिको निर्णय</th>
+        <th>अन्तिम निर्णय</th>
         <th>कैफियत</th>
       </tr>
     </thead>
@@ -177,6 +179,7 @@ export async function exportSelectedComplaintsSamitiPdf(
         <td>${escapeHtml(c.accused || '-')}</td>
         <td>${escapeHtml(c.description || '-')}</td>
         <td>${escapeHtml(c.committeeDecision || '-')}</td>
+        <td>${escapeHtml([c.finalDecision, c.decision].filter(Boolean).join(' — ') || '-')}</td>
         <td>${escapeHtml(c.remarks || '-')}</td>
       </tr>
     `;

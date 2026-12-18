@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRightLeft,
   Download,
@@ -11,11 +11,14 @@ import {
   Printer,
   Search,
   Trash2,
+  UserPlus,
   X,
 } from 'lucide-react';
 import {
   ACTIVE_SHAKHA_CODES,
   FINAL_DECISION_TYPES,
+  MAHASHAKHA,
+  MAHASHAKHA_STRUCTURE,
   MINISTRIES,
   SHAKHA,
   canonicalMahashakha,
@@ -34,6 +37,7 @@ import {
   NEPALI_MONTHS,
   devanagariToLatin,
   formatBSDateDisplay,
+  getCurrentNepaliDate,
   getComplaintAgeDays,
   latinToDevanagari,
   normalizeDateToBSISO,
@@ -44,6 +48,7 @@ import { EmptyState, Modal, NepaliDatePicker, StatusLabel } from './ui/Primitive
 interface ComplaintsViewProps {
   user: User;
   complaints: Complaint[];
+  users?: User[];
   initialStatusFilter?: string;
   initialAgeFilter?: '' | 'overdue_180' | 'critical_365';
   initialDistrictFilter?: string;
@@ -54,9 +59,19 @@ interface ComplaintsViewProps {
   initialDateFrom?: string;
   initialDateTo?: string;
   initialOpenOnly?: boolean;
+  initialOfficerFilter?: string;
+  initialComplaintIds?: string[];
   onCreateNew: () => void;
   onUpdateComplaint: (id: string, patch: Partial<Complaint>) => Promise<boolean>;
   onTransferComplaint: (id: string, targetShakha: string) => Promise<boolean>;
+  onBulkAssignComplaints: (payload: {
+    complaintIds: string[];
+    assignedTo: string;
+    assignedAt: string;
+    deadline?: string;
+    remarks?: string;
+    instructions?: string;
+  }) => Promise<{ success: boolean; message?: string }>;
   onDeleteComplaint: (id: string, password: string) => Promise<boolean>;
   onNotify: (text: string, variant?: 'success' | 'error' | 'warning' | 'info') => void;
 }
@@ -64,6 +79,7 @@ interface ComplaintsViewProps {
 export function ComplaintsView({
   user,
   complaints,
+  users = [],
   initialStatusFilter = '',
   initialAgeFilter = '',
   initialDistrictFilter = '',
@@ -74,9 +90,12 @@ export function ComplaintsView({
   initialDateFrom = '',
   initialDateTo = '',
   initialOpenOnly = false,
+  initialOfficerFilter = '',
+  initialComplaintIds = [],
   onCreateNew,
   onUpdateComplaint,
   onTransferComplaint,
+  onBulkAssignComplaints,
   onDeleteComplaint,
   onNotify,
 }: ComplaintsViewProps) {
@@ -87,6 +106,9 @@ export function ComplaintsView({
   );
   const [sourceFilter, setSourceFilter] = useState('');
   const [shakhaFilter, setShakhaFilter] = useState(initialShakhaFilter);
+  const [mahashakhaFilter, setMahashakhaFilter] = useState('');
+  const [officerFilter, setOfficerFilter] = useState(initialOfficerFilter);
+  const [officerSearch, setOfficerSearch] = useState('');
   const [ministryFilter, setMinistryFilter] = useState(initialMinistryFilter);
   const [districtFilter, setDistrictFilter] = useState(initialDistrictFilter);
   const [categoryFilter, setCategoryFilter] = useState(initialCategoryFilter);
@@ -101,6 +123,8 @@ export function ComplaintsView({
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
+  const [complaintIdsFilter, setComplaintIdsFilter] = useState(initialComplaintIds);
+  const complaintIdSet = useMemo(() => new Set(complaintIdsFilter), [complaintIdsFilter]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   // Modals
@@ -112,6 +136,17 @@ export function ComplaintsView({
   const [transferTarget, setTransferTarget] = useState<string[] | null>(null);
   const [transferShakha, setTransferShakha] = useState<string>(SHAKHA.COMPLAINT_MANAGEMENT);
   const [transferring, setTransferring] = useState(false);
+  const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
+  const [bulkAssignConfirm, setBulkAssignConfirm] = useState(false);
+  const [bulkAssignMahashakha, setBulkAssignMahashakha] = useState(user.mahashakha || '');
+  const [bulkAssignShakha, setBulkAssignShakha] = useState(user.shakha || '');
+  const [bulkAssignOfficer, setBulkAssignOfficer] = useState('');
+  const [bulkAssignSearch, setBulkAssignSearch] = useState('');
+  const [bulkAssignDate, setBulkAssignDate] = useState(getCurrentNepaliDate());
+  const [bulkAssignDeadline, setBulkAssignDeadline] = useState('');
+  const [bulkAssignRemarks, setBulkAssignRemarks] = useState('');
+  const [bulkAssignInstructions, setBulkAssignInstructions] = useState('');
+  const [assigning, setAssigning] = useState(false);
 
   const [bulkRemarksOpen, setBulkRemarksOpen] = useState(false);
   const [bulkRemarksText, setBulkRemarksText] = useState('');
@@ -136,12 +171,51 @@ export function ComplaintsView({
     );
   };
 
+  const allowedMahashakhas = user.role === 'admin'
+    ? Object.keys(MAHASHAKHA_STRUCTURE)
+    : user.mahashakha
+      ? [canonicalMahashakha(user.mahashakha)]
+      : [];
+  const availableBranches = user.role === 'shakha'
+    ? [canonicalShakha(user.shakha)]
+    : user.role === 'mahashakha'
+      ? MAHASHAKHA_STRUCTURE[canonicalMahashakha(user.mahashakha)] || []
+      : mahashakhaFilter
+        ? MAHASHAKHA_STRUCTURE[mahashakhaFilter] || []
+        : ACTIVE_SHAKHA_CODES.map((code) => SHAKHA[code]);
+  const availableOfficers = Array.from(
+    new Map(
+      users
+        .filter((item) => item.role === 'officer')
+        .filter((item) =>
+          user.role === 'admin' ||
+          (user.role === 'mahashakha' && canonicalMahashakha(item.mahashakha) === canonicalMahashakha(user.mahashakha)) ||
+          (user.role === 'shakha' && canonicalShakha(item.shakha) === canonicalShakha(user.shakha))
+        )
+        .filter((item) => !shakhaFilter || canonicalShakha(item.shakha) === canonicalShakha(shakhaFilter))
+        .filter((item) => !mahashakhaFilter || canonicalMahashakha(item.mahashakha) === canonicalMahashakha(mahashakhaFilter))
+        .map((item) => [item.username, item])
+    ).values()
+  ).sort((a, b) => a.name.localeCompare(b.name, 'ne'));
+  const searchedOfficers = availableOfficers.filter((officer) =>
+    `${officer.name} ${officer.post || ''} ${officer.username}`
+      .toLocaleLowerCase()
+      .includes(officerSearch.trim().toLocaleLowerCase())
+  );
+
   const filteredComplaints = useMemo(() => {
     const q = devanagariToLatin(searchQuery).trim().toLowerCase();
     const normFrom = normalizeDateToBSISO(dateFrom);
     const normTo = normalizeDateToBSISO(dateTo);
 
     const list = complaints.filter((c) => {
+      if (user.role === 'officer') {
+        const assignedTo = c.assignedTo?.trim().toLowerCase();
+        const createdBy = c.createdBy?.trim().toLowerCase();
+        const username = user.username.trim().toLowerCase();
+        if (assignedTo !== username && createdBy !== username) return false;
+      }
+      if (mahashakhaFilter && canonicalMahashakha(c.mahashakha) !== canonicalMahashakha(mahashakhaFilter)) return false;
       if (statusFilter && c.status !== statusFilter) return false;
       if (openOnly && c.status === 'resolved') return false;
       if (ageFilter === 'overdue_180') {
@@ -151,6 +225,10 @@ export function ComplaintsView({
       }
       if (sourceFilter && c.source !== sourceFilter) return false;
       if (shakhaFilter && c.shakha !== shakhaFilter) return false;
+      if (officerFilter === '__unassigned' && c.assignedTo?.trim()) return false;
+      if (officerFilter && officerFilter !== '__unassigned' &&
+          c.assignedTo?.trim().toLowerCase() !== officerFilter.trim().toLowerCase()) return false;
+      if (complaintIdSet.size && !complaintIdSet.has(c.id)) return false;
       if (ministryFilter && c.ministry !== ministryFilter) return false;
       if (districtFilter && c.district !== districtFilter) return false;
       if (categoryFilter && classifyComplaintCategory(c.description) !== categoryFilter) {
@@ -200,7 +278,10 @@ export function ComplaintsView({
     openOnly,
     ageFilter,
     sourceFilter,
+    mahashakhaFilter,
     shakhaFilter,
+    officerFilter,
+    complaintIdSet,
     ministryFilter,
     districtFilter,
     categoryFilter,
@@ -215,6 +296,87 @@ export function ComplaintsView({
   const totalPages = Math.max(1, Math.ceil(filteredComplaints.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const pageItems = filteredComplaints.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const canBulkAssign = user.role === 'admin' || user.role === 'mahashakha' || user.role === 'shakha';
+  const selectedComplaints = filteredComplaints.filter((complaint) => selectedIds.includes(complaint.id));
+
+  useEffect(() => {
+    const visibleIds = new Set(filteredComplaints.map((complaint) => complaint.id));
+    setSelectedIds((previous) => {
+      const next = previous.filter((id) => visibleIds.has(id));
+      return next.length === previous.length ? previous : next;
+    });
+  }, [filteredComplaints]);
+
+  const assignmentBranches = user.role === 'admin'
+    ? Object.values(MAHASHAKHA_STRUCTURE[bulkAssignMahashakha] || [])
+    : user.role === 'mahashakha'
+      ? Object.values(MAHASHAKHA_STRUCTURE[user.mahashakha || ''] || [])
+      : [user.shakha || ''].filter(Boolean);
+
+  const selectableOfficers = Array.from(
+    new Map(
+      users
+        .filter((item) => item.role === 'officer' && item.status !== 'inactive')
+        .filter((item) => item.shakha === bulkAssignShakha)
+        .filter((item) => user.role === 'admin' || item.mahashakha === user.mahashakha)
+        .map((item) => [item.username, item])
+    ).values()
+  );
+  const filteredOfficers = selectableOfficers.filter((officer) =>
+    `${officer.name} ${officer.post || ''} ${officer.shakha || ''} ${officer.employeeId || ''}`
+      .toLowerCase()
+      .includes(bulkAssignSearch.trim().toLowerCase())
+  );
+  const selectedOfficer = selectableOfficers.find(
+    (officer) => officer.username === bulkAssignOfficer
+  );
+
+  const openBulkAssign = () => {
+    setBulkAssignMahashakha(user.role === 'admin' ? '' : user.mahashakha || '');
+    setBulkAssignShakha(user.role === 'shakha' ? user.shakha || '' : '');
+    setBulkAssignOfficer('');
+    setBulkAssignSearch('');
+    setBulkAssignDate(getCurrentNepaliDate());
+    setBulkAssignDeadline('');
+    setBulkAssignRemarks('');
+    setBulkAssignInstructions('');
+    setBulkAssignConfirm(false);
+    setBulkAssignOpen(true);
+  };
+
+  const closeBulkAssign = () => {
+    if (assigning) return;
+    setBulkAssignOpen(false);
+    setBulkAssignConfirm(false);
+  };
+
+  const confirmBulkAssign = async () => {
+    if (!bulkAssignOfficer || selectedComplaints.length === 0 || assigning) return;
+    setAssigning(true);
+    try {
+      const result = await onBulkAssignComplaints({
+        complaintIds: selectedComplaints.map((complaint) => complaint.id),
+        assignedTo: bulkAssignOfficer,
+        assignedAt: bulkAssignDate,
+        deadline: bulkAssignDeadline || undefined,
+        remarks: bulkAssignRemarks.trim() || undefined,
+        instructions: bulkAssignInstructions.trim() || undefined,
+      });
+      if (!result.success) {
+        onNotify(result.message || 'सामूहिक जिम्मेवारी प्रदान असफल भयो।', 'error');
+        return;
+      }
+      setSelectedIds([]);
+      setBulkAssignOpen(false);
+      setBulkAssignConfirm(false);
+      onNotify(
+        `${latinToDevanagari(selectedComplaints.length)} वटा उजुरी सफलतापूर्वक सम्बन्धित अधिकृतलाई जिम्मेवारी प्रदान गरियो।`,
+        'success'
+      );
+    } finally {
+      setAssigning(false);
+    }
+  };
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) =>
@@ -245,6 +407,12 @@ export function ComplaintsView({
       implementationReceivedDate: c.implementationReceivedDate || '',
       investigationDetails: c.investigationDetails || '',
       remarks: c.remarks || '',
+      assignedTo: c.assignedTo || '',
+      assignedBy: user.username,
+      assignedAt: c.assignedAt || c.assignedDate || '',
+      deadline: c.deadline || '',
+      complexityLevel: c.complexityLevel || 'low',
+      complexityWeight: c.complexityWeight || 1,
     });
   };
 
@@ -327,7 +495,10 @@ export function ComplaintsView({
     setStatusFilter('');
     setAgeFilter('');
     setSourceFilter('');
+    setMahashakhaFilter('');
     setShakhaFilter('');
+    setOfficerFilter('');
+    setOfficerSearch('');
     setMinistryFilter('');
     setDistrictFilter('');
     setCategoryFilter('');
@@ -336,6 +507,7 @@ export function ComplaintsView({
     setDateFrom('');
     setDateTo('');
     setOpenOnly(false);
+    setComplaintIdsFilter([]);
     setPage(1);
   };
 
@@ -344,7 +516,10 @@ export function ComplaintsView({
       statusFilter ||
       ageFilter ||
       sourceFilter ||
+      mahashakhaFilter ||
       shakhaFilter ||
+      officerFilter ||
+      complaintIdsFilter.length > 0 ||
       ministryFilter ||
       districtFilter ||
       categoryFilter ||
@@ -385,10 +560,10 @@ export function ComplaintsView({
               className="rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
             >
               <option value="">सबै स्थिति</option>
-              <option value="pending">काम बाँकी</option>
-              <option value="progress">चालु</option>
-              <option value="resolved">फर्छ्यौट</option>
-              <option value="open_only">फर्छ्यौट हुन बाँकी</option>
+              <option value="pending">{statusLabelNepali('pending')}</option>
+              <option value="progress">{statusLabelNepali('progress')}</option>
+              <option value="resolved">{statusLabelNepali('resolved')}</option>
+              <option value="open_only">काम बाँकी वा चालु</option>
             </select>
 
             <select
@@ -405,27 +580,77 @@ export function ComplaintsView({
               aria-label="अवधि फिल्टर"
             >
               <option value="">सबै अवधि</option>
-              <option value="overdue_180">१८०+ दिन पुराना (बाँकी/चालु)</option>
-              <option value="critical_365">१ वर्ष+ नाघेका (बाँकी/चालु)</option>
+              <option value="overdue_180">१८०+ दिनदेखि काम बाँकी वा चालु</option>
+              <option value="critical_365">१ वर्षदेखि काम बाँकी वा चालु</option>
             </select>
+
+            {user.role === 'admin' && (
+              <select
+                value={mahashakhaFilter}
+                onChange={(e) => {
+                  setMahashakhaFilter(e.target.value);
+                  setShakhaFilter('');
+                  setOfficerFilter('');
+                  setPage(1);
+                }}
+                className="rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
+                aria-label="महाशाखा अनुसार उजुरी फिल्टर"
+              >
+                <option value="">सबै महाशाखा</option>
+                {Object.values(MAHASHAKHA).map((mahashakha) => (
+                  <option key={mahashakha} value={mahashakha}>{mahashakha}</option>
+                ))}
+              </select>
+            )}
 
             {user.role !== 'shakha' && (
               <select
                 value={shakhaFilter}
                 onChange={(e) => {
                   setShakhaFilter(e.target.value);
+                  setOfficerFilter('');
                   setPage(1);
                 }}
                 className="rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
                 aria-label="शाखा अनुसार उजुरी फिल्टर"
               >
                 <option value="">सबै शाखा</option>
-                {ACTIVE_SHAKHA_CODES.map((code) => (
-                  <option key={code} value={SHAKHA[code]}>
-                    {SHAKHA[code]}
+                {availableBranches.map((branch) => (
+                  <option key={branch} value={branch}>
+                    {branch}
                   </option>
                 ))}
               </select>
+            )}
+
+            {user.role !== 'officer' && (
+              <div className="flex items-center gap-1">
+                <input
+                  type="search"
+                  value={officerSearch}
+                  onChange={(e) => setOfficerSearch(e.target.value)}
+                  placeholder="अधिकृत खोज्नुहोस्"
+                  aria-label="अधिकृतको नाम खोज्नुहोस्"
+                  className="w-32 rounded-md border border-slate-300 bg-white px-2 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                />
+                <select
+                  value={officerFilter}
+                  onChange={(e) => {
+                    setOfficerFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  className="max-w-48 rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
+                  aria-label="अधिकृत अनुसार उजुरी फिल्टर"
+                >
+                  <option value="">सबै अधिकृत</option>
+                  <option value="__unassigned">जिम्मेवारी नतोकिएको</option>
+                  {searchedOfficers.map((officer) => (
+                    <option key={officer.username} value={officer.username}>
+                      {officer.name}{officer.post ? ` · ${officer.post}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
 
             <select
@@ -669,6 +894,16 @@ export function ComplaintsView({
                   <FileDown className="h-3 w-3" />
                   <span>{exportingPdf ? 'PDF बन्दैछ...' : 'PDF Export'}</span>
                 </button>
+                {canBulkAssign && (
+                  <button
+                    type="button"
+                    onClick={openBulkAssign}
+                    className="inline-flex items-center gap-1 rounded border border-emerald-600 px-2.5 py-1 font-medium text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-950/50"
+                  >
+                    <UserPlus className="h-3 w-3" />
+                    <span>Assign</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -686,7 +921,7 @@ export function ComplaintsView({
       ) : (
         <div className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-[11px]">
+            <table className="w-full min-w-[980px] text-left text-[11px]">
               <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
                 <tr>
                   <th className="w-9 px-2 py-2">
@@ -696,12 +931,14 @@ export function ComplaintsView({
                         pageItems.length > 0 && pageItems.every((c) => selectedIds.includes(c.id))
                       }
                       onChange={toggleSelectAllOnPage}
-                      aria-label="सबै छान्नुहोस्"
+                      aria-label="हालको पृष्ठका सबै उजुरी छान्नुहोस्"
+                      title="हालको पृष्ठका उजुरी मात्र छानिन्छन्"
                     />
                   </th>
                   <th className="px-2 py-2 font-semibold">दर्ता नं / मिति</th>
                   <th className="px-2 py-2 font-semibold">उजुरकर्ता र विपक्षी</th>
                   <th className="px-2 py-2 font-semibold">विवरण र स्थान</th>
+                  <th className="px-2 py-2 font-semibold">समितिको निर्णय / अन्तिम निर्णय</th>
                   <th className="px-2 py-2 font-semibold">शाखा / माध्यम</th>
                   <th className="px-2 py-2 font-semibold">स्थिति / अवधि</th>
                   <th className="px-2 py-2 text-right font-semibold">कार्य</th>
@@ -710,6 +947,13 @@ export function ComplaintsView({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {pageItems.map((c) => {
                   const ageDays = c.status !== 'resolved' ? getComplaintAgeDays(c) : 0;
+                  const locationDetails = [
+                    c.province,
+                    c.district,
+                    c.location,
+                    c.ward ? `वडा ${c.ward}` : '',
+                    c.ministry,
+                  ].filter(Boolean).join(' · ');
                   const rowTint =
                     ageDays >= 365
                       ? 'bg-red-50/40 dark:bg-red-950/20'
@@ -745,15 +989,39 @@ export function ComplaintsView({
                           विपक्षी: {c.accused || '-'}
                         </p>
                       </td>
-                      <td className="max-w-sm px-2 py-2 align-top">
-                        <p className="line-clamp-2 text-slate-700 dark:text-slate-300">
+                      <td className="max-w-[220px] px-2 py-2 align-top">
+                        <p className="line-clamp-2 text-slate-700 dark:text-slate-300" title={c.description || '-'}>
                           {c.description || '-'}
                         </p>
-                        {(c.district || c.ministry) && (
-                          <p className="mt-1 truncate text-[11px] text-slate-500 dark:text-slate-400">
-                            {[c.district, c.ministry].filter(Boolean).join(' · ')}
+                        {locationDetails && (
+                          <p className="mt-1 truncate text-[11px] text-slate-500 dark:text-slate-400" title={locationDetails}>
+                            स्थान: {locationDetails}
                           </p>
                         )}
+                      </td>
+                      <td className="max-w-[240px] px-2 py-2 align-top">
+                        <div className="space-y-2 break-words">
+                          <div>
+                            <p className="text-[10px] font-semibold text-slate-500">समितिको निर्णय</p>
+                            <p
+                              className="line-clamp-2 text-slate-700 dark:text-slate-300"
+                              title={c.committeeDecision || 'उपलब्ध छैन'}
+                            >
+                              {c.committeeDecision || 'उपलब्ध छैन'}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-semibold text-slate-500">
+                              अन्तिम निर्णय{c.finalDecision ? ` (${c.finalDecision})` : ''}
+                            </p>
+                            <p
+                              className="line-clamp-2 text-slate-700 dark:text-slate-300"
+                              title={c.decision || 'उपलब्ध छैन'}
+                            >
+                              {c.decision || 'उपलब्ध छैन'}
+                            </p>
+                          </div>
+                        </div>
                       </td>
                       <td className="max-w-[180px] px-2 py-2 align-top">
                         <p className="truncate font-medium text-slate-700 dark:text-slate-200">
@@ -996,9 +1264,9 @@ export function ComplaintsView({
                 }
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
               >
-                <option value="pending">काम बाँकी</option>
-                <option value="progress">चालु</option>
-                <option value="resolved">फर्छ्यौट</option>
+                <option value="pending">{statusLabelNepali('pending')}</option>
+                <option value="progress">{statusLabelNepali('progress')}</option>
+                <option value="resolved">{statusLabelNepali('resolved')}</option>
               </select>
             </div>
             <div>
@@ -1017,6 +1285,73 @@ export function ComplaintsView({
               </select>
             </div>
           </div>
+
+          {(user.role === 'admin' || user.role === 'mahashakha' || user.role === 'shakha') && (
+            <div className="grid gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-2 dark:border-slate-700">
+              <div>
+                <label className="mb-1 block font-medium">जिम्मेवारी प्राप्त अधिकृत</label>
+                <select
+                  value={editDraft.assignedTo || ''}
+                  onChange={(e) => setEditDraft((p) => ({
+                    ...p,
+                    assignedTo: e.target.value,
+                    assignedBy: user.username,
+                    assignedAt: getCurrentNepaliDate(),
+                  }))}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="">अधिकृत छान्नुहोस्</option>
+                  {users.filter((item) =>
+                    item.role === 'officer' &&
+                    (!user.shakha || item.shakha === user.shakha || item.mahashakha === user.mahashakha)
+                  ).map((item) => (
+                    <option key={item.username} value={item.username}>
+                      {item.name} ({item.employeeId || item.username})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block font-medium">Assignment स्थिति</label>
+                <select
+                  value={editDraft.assignmentStatus || 'active'}
+                  onChange={(e) => setEditDraft((p) => ({ ...p, assignmentStatus: e.target.value as Complaint['assignmentStatus'] }))}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="active">सक्रिय</option>
+                  <option value="transferred">हस्तान्तरण</option>
+                  <option value="completed">पूरा</option>
+                  <option value="cancelled">रद्द</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block font-medium">जटिलता</label>
+                <select
+                  value={editDraft.complexityLevel || 'low'}
+                  onChange={(e) => {
+                    const level = e.target.value as Complaint['complexityLevel'];
+                    setEditDraft((p) => ({
+                      ...p,
+                      complexityLevel: level,
+                      complexityWeight: level === 'high' ? 2 : level === 'medium' ? 1.5 : 1,
+                    }));
+                  }}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="low">सामान्य (१.०)</option>
+                  <option value="medium">मध्यम (१.५)</option>
+                  <option value="high">जटिल (२.०)</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block font-medium">समयसीमा</label>
+                <NepaliDatePicker
+                  value={editDraft.deadline || ''}
+                  onChange={(val) => setEditDraft((p) => ({ ...p, deadline: val }))}
+                />
+              </div>
+            </div>
+          )}
 
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
@@ -1178,6 +1513,214 @@ export function ComplaintsView({
           placeholder="चयन गरिएका उजुरीका लागि साझा कैफियत..."
           className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
         />
+      </Modal>
+
+      <Modal
+        open={bulkAssignOpen}
+        onClose={closeBulkAssign}
+        title={bulkAssignConfirm ? 'सामूहिक Assignment पुष्टि' : 'उजुरीहरू अधिकृतलाई Assign गर्नुहोस्'}
+        subtitle={`${latinToDevanagari(selectedComplaints.length)} उजुरी चयन · Select All हालको पृष्ठमा मात्र`}
+        maxWidth="max-w-2xl"
+        footer={
+          bulkAssignConfirm ? (
+            <>
+              <button
+                type="button"
+                disabled={assigning}
+                onClick={() => setBulkAssignConfirm(false)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={assigning || !selectedOfficer}
+                onClick={() => void confirmBulkAssign()}
+                className="rounded-lg bg-emerald-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {assigning ? 'Assign हुँदैछ...' : 'Confirm Assignment'}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={assigning}
+                onClick={closeBulkAssign}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!selectedOfficer || !bulkAssignDate || assigning}
+                onClick={() => setBulkAssignConfirm(true)}
+                className="rounded-lg bg-emerald-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Assignment समीक्षा
+              </button>
+            </>
+          )
+        }
+      >
+        {bulkAssignConfirm ? (
+          <div className="space-y-4 text-sm">
+            <div className="grid gap-2 rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-950/60 sm:grid-cols-2">
+              <p>छनोट गरिएका उजुरी: <b>{latinToDevanagari(selectedComplaints.length)}</b></p>
+              <p>महाशाखा: <b>{selectedOfficer?.mahashakha || '-'}</b></p>
+              <p>शाखा: <b>{selectedOfficer?.shakha || '-'}</b></p>
+              <p>अधिकृत: <b>{selectedOfficer?.name || '-'}</b> ({selectedOfficer?.post || 'अधिकृत'})</p>
+              <p>Assignment मिति: <b>{formatBSDateDisplay(bulkAssignDate)}</b></p>
+              <p>समयसीमा: <b>{bulkAssignDeadline ? formatBSDateDisplay(bulkAssignDeadline) : 'तोकिएको छैन'}</b></p>
+              <p className="sm:col-span-2">कैफियत: <b>{bulkAssignRemarks || 'छैन'}</b></p>
+              <p className="sm:col-span-2">निर्देशन: <b>{bulkAssignInstructions || 'छैन'}</b></p>
+            </div>
+            <div>
+              <p className="mb-2 text-xs font-semibold">Assignment हुने उजुरी नम्बर</p>
+              <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-slate-200 p-2 dark:border-slate-700">
+                {selectedComplaints.map((complaint) => (
+                  <span key={complaint.id} className="rounded bg-blue-50 px-2 py-1 font-mono text-[11px] text-blue-800 dark:bg-blue-950/60 dark:text-blue-200">
+                    {complaint.id}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <p className="text-xs text-amber-700 dark:text-amber-300">पुष्टि गरेपछि चयनित सबै उजुरीको Assignment एउटै ब्याचमा लागू हुनेछ।</p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div>
+              <p className="mb-2 text-xs font-semibold">छनोट गरिएका उजुरी</p>
+              <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-slate-200 p-2 dark:border-slate-700">
+                {selectedComplaints.map((complaint) => (
+                  <span key={complaint.id} className="rounded bg-blue-50 px-2 py-1 font-mono text-[11px] text-blue-800 dark:bg-blue-950/60 dark:text-blue-200">
+                    {complaint.id}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {user.role === 'admin' && (
+              <div>
+                <label className="mb-1 block text-xs font-medium">महाशाखा *</label>
+                <select
+                  value={bulkAssignMahashakha}
+                  onChange={(event) => {
+                    setBulkAssignMahashakha(event.target.value);
+                    setBulkAssignShakha('');
+                    setBulkAssignOfficer('');
+                  }}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="">महाशाखा छान्नुहोस्</option>
+                  {Object.keys(MAHASHAKHA_STRUCTURE).map((mahashakha) => (
+                    <option key={mahashakha} value={mahashakha}>{mahashakha}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {user.role !== 'shakha' && (
+              <div>
+                <label className="mb-1 block text-xs font-medium">शाखा *</label>
+                <select
+                  value={bulkAssignShakha}
+                  onChange={(event) => {
+                    setBulkAssignShakha(event.target.value);
+                    setBulkAssignOfficer('');
+                  }}
+                  disabled={user.role === 'admin' && !bulkAssignMahashakha}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="">शाखा छान्नुहोस्</option>
+                  {assignmentBranches.map((branch) => (
+                    <option key={branch} value={branch}>{branch}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {user.role === 'shakha' && (
+              <div className="rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-950/60">
+                शाखा: <b>{user.shakha || '-'}</b>
+              </div>
+            )}
+
+            {bulkAssignShakha && (
+              <div>
+                <label className="mb-1 block text-xs font-medium">अधिकृत खोज्नुहोस् र छान्नुहोस् *</label>
+                <div className="relative mb-2">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <input
+                    value={bulkAssignSearch}
+                    onChange={(event) => setBulkAssignSearch(event.target.value)}
+                    placeholder="नाम, पद वा कर्मचारी सङ्केतबाट खोज्नुहोस्"
+                    className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  />
+                </div>
+                <div className="max-h-44 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-1 dark:border-slate-700">
+                  {filteredOfficers.length ? filteredOfficers.map((officer) => {
+                    const activeCount = complaints.filter((complaint) =>
+                      complaint.assignedTo?.trim().toLowerCase() === officer.username.toLowerCase() &&
+                      complaint.status !== 'resolved'
+                    ).length;
+                    return (
+                      <label key={officer.username} className={`flex cursor-pointer items-center justify-between gap-3 rounded-md px-3 py-2 text-xs ${
+                        bulkAssignOfficer === officer.username ? 'bg-emerald-50 ring-1 ring-emerald-500 dark:bg-emerald-950/40' : 'hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <input
+                            type="radio"
+                            name="bulk-assignment-officer"
+                            value={officer.username}
+                            checked={bulkAssignOfficer === officer.username}
+                            onChange={() => setBulkAssignOfficer(officer.username)}
+                          />
+                          <span className="min-w-0">
+                            <span className="block truncate font-semibold">{officer.name}</span>
+                            <span className="block truncate text-[10px] text-slate-500">{officer.post || 'अधिकृत'} · {officer.shakha}</span>
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-[10px] text-slate-500">{latinToDevanagari(activeCount)} सक्रिय</span>
+                      </label>
+                    );
+                  }) : (
+                    <p className="p-3 text-xs text-slate-500">यस शाखामा सक्रिय अधिकृत फेला परेन।</p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium">Assignment मिति *</label>
+                <NepaliDatePicker value={bulkAssignDate} onChange={setBulkAssignDate} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">समयसीमा (ऐच्छिक)</label>
+                <NepaliDatePicker value={bulkAssignDeadline} onChange={setBulkAssignDeadline} />
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">Assignment कैफियत</label>
+              <textarea
+                rows={2}
+                value={bulkAssignRemarks}
+                onChange={(event) => setBulkAssignRemarks(event.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">निर्देशन</label>
+              <textarea
+                rows={2}
+                value={bulkAssignInstructions}
+                onChange={(event) => setBulkAssignInstructions(event.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
+          </div>
+        )}
       </Modal>
 
       {/* Delete Confirmation Modal */}

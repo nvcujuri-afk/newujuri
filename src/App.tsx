@@ -13,6 +13,7 @@ import {
   formatProjectFromSheet,
   formatTechnicalExaminerFromSheet,
   getFromGoogleSheets,
+  isUsableSessionToken,
   postToGoogleSheets,
   setApiSessionToken,
 } from './services/sheetsApi';
@@ -20,6 +21,8 @@ import type {
   CalendarEvent,
   CitizenCharter,
   Complaint,
+  ComplaintAssignmentHistory,
+  ComplaintStatusHistory,
   EmployeeMonitoringRecord,
   FiscalYearFilter,
   Investigation,
@@ -86,6 +89,9 @@ const SettingsView = lazy(() =>
 const AuditLogsView = lazy(() =>
   import('./components/AdminAndSettingsView').then((m) => ({ default: m.AuditLogsView }))
 );
+const OfficerWorkloadView = lazy(() =>
+  import('./components/OfficerWorkloadView').then((m) => ({ default: m.OfficerWorkloadView }))
+);
 
 function mapSheetList<T>(
   res: PromiseSettledResult<{ success: boolean; data?: unknown }>,
@@ -121,8 +127,13 @@ export default function App() {
         localStorage.removeItem('nvc_session');
         return null;
       }
+      if (!isUsableSessionToken(parsed.user.sessionToken)) {
+        localStorage.removeItem('nvc_session');
+        setApiSessionToken('');
+        return null;
+      }
       setApiSessionToken(parsed.user.sessionToken);
-      return parsed?.user || null;
+      return parsed.user;
     } catch {
       return null;
     }
@@ -136,6 +147,8 @@ export default function App() {
   const [categoryPreset, setCategoryPreset] = useState('');
   const [monthPreset, setMonthPreset] = useState('');
   const [shakhaPreset, setShakhaPreset] = useState('');
+  const [officerPreset, setOfficerPreset] = useState('');
+  const [complaintIdsPreset, setComplaintIdsPreset] = useState<string[]>([]);
   const [ministryPreset, setMinistryPreset] = useState('');
   const [dateFromPreset, setDateFromPreset] = useState('');
   const [dateToPreset, setDateToPreset] = useState('');
@@ -160,6 +173,9 @@ export default function App() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
   const [usersList, setUsersList] = useState<User[]>([]);
+  const [assignmentOfficers, setAssignmentOfficers] = useState<User[]>([]);
+  const [complaintAssignmentHistory, setComplaintAssignmentHistory] = useState<ComplaintAssignmentHistory[]>([]);
+  const [complaintStatusHistory, setComplaintStatusHistory] = useState<ComplaintStatusHistory[]>([]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -207,6 +223,9 @@ export default function App() {
   const loadAllData = useCallback(
     async (activeUser: User) => {
       setLoading(true);
+      setAssignmentOfficers([]);
+      setComplaintAssignmentHistory([]);
+      setComplaintStatusHistory([]);
       try {
         const requests = [
           getFromGoogleSheets('getComplaints'),
@@ -223,6 +242,11 @@ export default function App() {
           activeUser.role === 'admin'
             ? getFromGoogleSheets('getUsers')
             : Promise.resolve({ success: false, data: [] }),
+          getFromGoogleSheets('getAssignmentOfficers'),
+          getFromGoogleSheets<{
+            assignments?: ComplaintAssignmentHistory[];
+            statuses?: ComplaintStatusHistory[];
+          }>('getComplaintHistory'),
         ];
 
         const [
@@ -238,6 +262,8 @@ export default function App() {
           calRes,
           notRes,
           usrRes,
+          officerRes,
+          historyRes,
         ] = await Promise.allSettled(requests);
 
         const parsedComplaints = mapSheetList(compRes, formatComplaintFromSheet);
@@ -252,6 +278,22 @@ export default function App() {
               : compRes.reason instanceof Error
                 ? compRes.reason.message
                 : String(compRes.reason);
+          if (
+            error === 'Authentication required or session expired' ||
+            error === 'Authentication required'
+          ) {
+            setApiSessionToken('');
+            setUser(null);
+            setComplaints([]);
+            try {
+              localStorage.removeItem('nvc_session');
+            } catch {
+              // ignore storage failures
+            }
+            notify('Session समाप्त भएको वा नयाँ वैधता आवश्यक छ। कृपया फेरि Login गर्नुहोस्।', 'warning');
+            setLoading(false);
+            return;
+          }
           notify(
             `Google Sheets बाट उजुरी डाटा लोड भएन${error ? `: ${error}` : '।'}`,
             'error'
@@ -294,6 +336,29 @@ export default function App() {
           Array.isArray(usrRes.value.data)
         ) {
           setUsersList(usrRes.value.data as User[]);
+        }
+        if (
+          officerRes.status === 'fulfilled' &&
+          officerRes.value.success &&
+          Array.isArray(officerRes.value.data)
+        ) {
+          setAssignmentOfficers(officerRes.value.data as User[]);
+        }
+        if (
+          historyRes.status === 'fulfilled' &&
+          historyRes.value.success &&
+          historyRes.value.data
+        ) {
+          const historyData = historyRes.value.data as {
+            assignments?: ComplaintAssignmentHistory[];
+            statuses?: ComplaintStatusHistory[];
+          };
+          setComplaintAssignmentHistory(
+            Array.isArray(historyData.assignments) ? historyData.assignments : []
+          );
+          setComplaintStatusHistory(
+            Array.isArray(historyData.statuses) ? historyData.statuses : []
+          );
         }
       } catch {
         notify('Google Sheets बाट डाटा लोड गर्दा समस्या भयो।', 'error');
@@ -338,7 +403,15 @@ export default function App() {
     try {
       const res = await getFromGoogleSheets('getComplaints');
       if (res.success) {
-        notify('Google Sheets जडान सफल भयो।', 'success');
+        const count = typeof res.count === 'number' ? res.count : 0;
+        const rawCount = typeof res.rawDataRows === 'number' ? res.rawDataRows : undefined;
+        const populatedCount =
+          typeof res.populatedDataRows === 'number' ? res.populatedDataRows : undefined;
+        const detail =
+          rawCount !== undefined && populatedCount !== undefined
+            ? ` (${populatedCount}/${rawCount} populated rows)`
+            : '';
+        notify(`Google Sheets जडान सफल भयो। ${count} वटा उजुरी loaded भयो${detail}।`, 'success');
       } else {
         notify(res.message || 'Google Sheets जडान परीक्षण असफल भयो।', 'error');
       }
@@ -382,19 +455,39 @@ export default function App() {
       dateNepali: newComplaint.dateNepali || newComplaint.date,
       complainant: newComplaint.complainant,
       accused: newComplaint.accused,
+      ministry: newComplaint.ministry || '',
       description: newComplaint.description,
+      committeeDecision: newComplaint.committeeDecision || '',
+      finalDecision: newComplaint.finalDecision || '',
+      decision: newComplaint.decision || '',
+      decisionDate: newComplaint.decisionDate || '',
+      remarks: newComplaint.remarks || '',
+      status: statusLabelNepali(newComplaint.status),
       shakha: newComplaint.shakha,
       mahashakha: newComplaint.mahashakha || parentMahashakhaForShakha(newComplaint.shakha),
-      status: statusLabelNepali(newComplaint.status),
-      committeeDecision: newComplaint.committeeDecision || '',
       source: newComplaint.source || 'internal',
+      assignedShakha: newComplaint.assignedShakha || newComplaint.shakha,
+      assignedDate: newComplaint.assignedDate || newComplaint.date,
+      createdBy: user?.username || newComplaint.createdBy || '',
+      createdAt: newComplaint.createdAt || new Date().toISOString(),
+      updatedBy: newComplaint.updatedBy || '',
+      updatedAt: newComplaint.updatedAt || '',
+      instructions: newComplaint.instructions || '',
+      investigationDetails: newComplaint.investigationDetails || '',
+      correspondenceDate: newComplaint.correspondenceDate || '',
+      implementationReceivedDate: newComplaint.implementationReceivedDate || '',
       province: newComplaint.province || '',
       district: newComplaint.district || '',
       location: newComplaint.location || '',
       ward: newComplaint.ward || '',
-      ministry: newComplaint.ministry || '',
-      remarks: newComplaint.remarks || '',
-      createdBy: user?.username || '',
+      assignedTo: newComplaint.assignedTo || '',
+      assignedBy: newComplaint.assignedBy || '',
+      assignedAt: newComplaint.assignedAt || '',
+      assignmentStatus: newComplaint.assignmentStatus || 'active',
+      complexityLevel: newComplaint.complexityLevel || 'low',
+      complexityWeight: newComplaint.complexityWeight || 1,
+      deadline: newComplaint.deadline || '',
+      disposedAt: newComplaint.disposedAt || '',
     });
 
     if (res.success) {
@@ -409,19 +502,49 @@ export default function App() {
   const handleUpdateComplaint = async (id: string, patch: Partial<Complaint>): Promise<boolean> => {
     const existing = complaints.find((c) => c.id === id);
     const merged = { ...existing, ...patch };
+    const forceEmptyFields = Object.entries(patch)
+      .filter(([, value]) => value === undefined || value === null || value === '')
+      .map(([key]) => key);
     const res = await postToGoogleSheets('updateComplaint', {
       id,
+      date: merged.date || '',
+      dateNepali: merged.dateNepali || merged.date || '',
+      complainant: merged.complainant || '',
+      accused: merged.accused || '',
+      ministry: merged.ministry || '',
+      description: merged.description || '',
+      committeeDecision: merged.committeeDecision || '',
+      finalDecision: merged.finalDecision || '',
+      decision: merged.decision || '',
+      decisionDate: merged.decisionDate || '',
+      remarks: merged.remarks || '',
       status: merged.status ? statusLabelNepali(merged.status) : undefined,
-      committeeDecision: merged.committeeDecision,
-      finalDecision: merged.finalDecision,
-      decision: merged.decision,
-      decisionDate: merged.decisionDate,
+      shakha: merged.shakha || '',
+      mahashakha: merged.mahashakha || '',
+      source: merged.source || '',
+      assignedShakha: merged.assignedShakha || '',
+      assignedDate: merged.assignedDate || '',
+      createdBy: merged.createdBy || '',
+      createdAt: merged.createdAt || '',
+      instructions: merged.instructions || '',
+      investigationDetails: merged.investigationDetails || '',
       correspondenceDate: merged.correspondenceDate,
       implementationReceivedDate: merged.implementationReceivedDate,
-      investigationDetails: merged.investigationDetails,
-      instructions: merged.instructions,
-      remarks: merged.remarks,
+      province: merged.province || '',
+      district: merged.district || '',
+      location: merged.location || '',
+      ward: merged.ward || '',
+      assignedTo: merged.assignedTo || '',
+      assignedBy: merged.assignedBy || '',
+      assignedAt: merged.assignedAt || '',
+      assignmentStatus: merged.assignmentStatus || 'active',
+      complexityLevel: merged.complexityLevel || 'low',
+      complexityWeight: merged.complexityWeight || 1,
+      deadline: merged.deadline || '',
+      disposedAt: merged.disposedAt || '',
+      reassignmentReason: merged.reassignmentReason || '',
       updatedBy: user?.username || '',
+      __forceEmptyFields: forceEmptyFields.join(','),
     });
 
     if (res.success) {
@@ -457,6 +580,23 @@ export default function App() {
     return false;
   };
 
+  const handleBulkAssignComplaints = async (payload: {
+    complaintIds: string[];
+    assignedTo: string;
+    assignedAt: string;
+    deadline?: string;
+    remarks?: string;
+    instructions?: string;
+  }): Promise<{ success: boolean; message?: string }> => {
+    if (!user) return { success: false, message: 'लगइन आवश्यक छ।' };
+    const res = await postToGoogleSheets('bulkAssignComplaints', payload);
+    if (!res.success) {
+      return { success: false, message: res.message || 'सामूहिक जिम्मेवारी प्रदान असफल भयो।' };
+    }
+    await loadAllData(user);
+    return { success: true, message: res.message };
+  };
+
   const handleDeleteComplaint = async (id: string, password: string): Promise<boolean> => {
     const res = await postToGoogleSheets('deleteComplaint', { id, password });
     if (res.success) {
@@ -480,6 +620,7 @@ export default function App() {
     const forwardedComplaint: Complaint = {
       id: `NVC-ON-${oc.id.slice(-4)}`,
       date: oc.date || assignedDate,
+      dateNepali: oc.date || assignedDate,
       complainant: oc.complainant,
       accused: oc.accused,
       description: oc.description,
@@ -706,8 +847,15 @@ export default function App() {
     name: string;
     role: UserRole;
     shakha?: string;
+    officer?: string;
+    complaintIds?: string[];
     mahashakha?: string;
     password?: string;
+    employeeId?: string;
+    post?: string;
+    responsibilityStartDate?: string;
+    responsibilityEndDate?: string;
+    status?: 'active' | 'inactive';
   }) => {
     const newUserObj: User = {
       id: payload.username,
@@ -717,6 +865,9 @@ export default function App() {
       shakha: payload.shakha,
       mahashakha: payload.mahashakha,
       status: 'active',
+      employeeId: payload.employeeId,
+      post: payload.post,
+      responsibilityStartDate: payload.responsibilityStartDate,
     };
     const res = await postToGoogleSheets('saveUser', payload);
     if (res.success) {
@@ -769,6 +920,8 @@ export default function App() {
       openOnly?: boolean;
       monitoringMonth?: string;
       allFiscalYears?: boolean;
+      officer?: string;
+      complaintIds?: string[];
     }
   ) => {
     setMonitoringMonthPreset(presetFilter?.monitoringMonth ?? '');
@@ -779,6 +932,8 @@ export default function App() {
       setCategoryPreset(presetFilter.category ?? '');
       setMonthPreset(presetFilter.month ?? '');
       setShakhaPreset(presetFilter.shakha ?? '');
+      setOfficerPreset(presetFilter.officer ?? '');
+      setComplaintIdsPreset(presetFilter.complaintIds ?? []);
       setMinistryPreset(presetFilter.ministry ?? '');
       setDateFromPreset(presetFilter.dateFrom ?? '');
       setDateToPreset(presetFilter.dateTo ?? '');
@@ -794,6 +949,8 @@ export default function App() {
       setCategoryPreset('');
       setMonthPreset('');
       setShakhaPreset('');
+      setOfficerPreset('');
+      setComplaintIdsPreset([]);
       setMinistryPreset('');
       setDateFromPreset('');
       setDateToPreset('');
@@ -856,11 +1013,31 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'officer_workload' && (
+            <OfficerWorkloadView
+              user={user}
+              complaints={complaints}
+              users={[...usersList, ...assignmentOfficers]}
+              assignmentHistory={complaintAssignmentHistory}
+              statusHistory={complaintStatusHistory}
+              onViewComplaints={(officer, complaintIds) => {
+                handleNavigateTab('complaints', {
+                  allFiscalYears: true,
+                  officer,
+                  complaintIds,
+                });
+              }}
+            />
+          )}
+
           {activeTab === 'complaints' && (
             <ComplaintsView
               key={`complaints-${statusPresetKey}`}
               user={user}
               complaints={fiscalFilteredComplaints}
+              users={[...usersList, ...assignmentOfficers]}
+              initialOfficerFilter={officerPreset}
+              initialComplaintIds={complaintIdsPreset}
               initialStatusFilter={statusPreset}
               initialAgeFilter={agePreset}
               initialDistrictFilter={districtPreset}
@@ -874,6 +1051,7 @@ export default function App() {
               onCreateNew={() => setActiveTab('new_complaint')}
               onUpdateComplaint={handleUpdateComplaint}
               onTransferComplaint={handleTransferComplaint}
+              onBulkAssignComplaints={handleBulkAssignComplaints}
               onDeleteComplaint={handleDeleteComplaint}
               onNotify={notify}
             />

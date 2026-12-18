@@ -462,8 +462,11 @@ export function DashboardOverview({
     },
     {
       label: 'कुल उजुरीहरू',
-      value: adminStats.totalComplaints,
-      hint: 'गत जिम्मेवारी र यस आ.व.का उजुरी',
+      value: fiscalYear === 'all' ? allComplaints.length : adminStats.totalComplaints,
+      hint:
+        fiscalYear === 'all'
+          ? 'लोड भएका सबै उजुरी (दर्ता मिति नभएका सहित)'
+          : 'गत जिम्मेवारी र यस आ.व.का उजुरी',
       icon: FileText,
       iconBackgroundClassName: 'bg-blue-600',
       onClick: () => onNavigateTab('complaints', { status: '', allFiscalYears: true }),

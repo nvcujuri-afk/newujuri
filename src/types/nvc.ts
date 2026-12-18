@@ -1,4 +1,6 @@
-export type UserRole = 'admin' | 'mahashakha' | 'shakha';
+export type UserRole = 'admin' | 'mahashakha' | 'shakha' | 'officer';
+export type ComplaintComplexity = 'low' | 'medium' | 'high';
+export type AssignmentStatus = 'active' | 'transferred' | 'completed' | 'cancelled';
 
 export interface User {
   id: string;
@@ -7,6 +9,10 @@ export interface User {
   role: UserRole;
   shakha?: string;
   mahashakha?: string;
+  employeeId?: string;
+  post?: string;
+  responsibilityStartDate?: string;
+  responsibilityEndDate?: string;
   sessionToken?: string;
   status?: 'active' | 'inactive';
   lastLogin?: string;
@@ -47,11 +53,50 @@ export interface Complaint {
   ward?: string;
   ministry?: string;
   createdBy?: string;
+  assignedTo?: string;
+  assignedBy?: string;
+  assignedAt?: string;
+  assignmentStatus?: AssignmentStatus;
+  complexityLevel?: ComplaintComplexity;
+  complexityWeight?: number;
+  deadline?: string;
+  disposedAt?: string;
+  reassignmentReason?: string;
+  externalDependency?: 'none' | 'waiting_for_agency' | 'lab_test' | 'court_decision';
   createdAt?: string;
   updatedBy?: string;
   updatedAt?: string;
   entryDate?: string;
   syncedToSheets?: boolean;
+}
+
+export interface ComplaintAssignmentHistory {
+  historyId: string;
+  complaintId: string;
+  previousAssignedTo?: string;
+  assignedTo?: string;
+  assignedBy?: string;
+  assignedAt?: string;
+  mahashakha?: string;
+  shakha?: string;
+  assignmentRemarks?: string;
+  deadline?: string;
+  instructions?: string;
+  assignmentType?: 'bulk' | 'individual' | string;
+  recordedAt?: string;
+}
+
+export interface ComplaintStatusHistory {
+  historyId: string;
+  complaintId: string;
+  previousStatus?: ComplaintStatus;
+  newStatus: ComplaintStatus;
+  changedBy?: string;
+  changedAt?: string;
+  assignedTo?: string;
+  mahashakha?: string;
+  shakha?: string;
+  remarks?: string;
 }
 
 export interface OnlineComplaint {
@@ -253,6 +298,7 @@ export interface AiAnalysisResult {
 
 export type NavTabId =
   | 'dashboard'
+  | 'officer_workload'
   | 'complaints'
   | 'new_complaint'
   | 'hello_sarkar'
