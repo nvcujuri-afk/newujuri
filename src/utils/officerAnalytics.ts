@@ -6,6 +6,11 @@ import type {
   User,
 } from '../types/nvc';
 import {
+  canonicalMahashakha,
+  canonicalShakha,
+  parentMahashakhaForShakha,
+} from '../data/nepalData';
+import {
   convertADtoBS,
   convertBStoADDate,
   getDaysInBsMonth,
@@ -28,6 +33,8 @@ export interface AssignmentEvent {
   complaintId: string;
   assignedTo: string;
   assignedAt: string;
+  mahashakha?: string;
+  shakha?: string;
   deadline?: string;
   assignmentType?: string;
 }
@@ -36,13 +43,17 @@ export interface ResolutionEvent {
   complaintId: string;
   assignedTo: string;
   resolvedAt: string;
+  mahashakha?: string;
+  shakha?: string;
 }
 
 export interface OfficerBucketMetrics {
   assignedIds: string[];
   resolvedIds: string[];
+  resolutionDurations: Array<{ key: string; days: number }>;
   activeIds: string[];
   progressIds: string[];
+  exposureIds: string[];
   activeHistoryComplete: boolean;
   overdueIds: string[];
   weightedActive: number;
@@ -186,6 +197,8 @@ export function buildAssignmentEvents(
       complaintId: item.complaintId,
       assignedTo: (item.assignedTo || '').trim(),
       assignedAt,
+      mahashakha: item.mahashakha || '',
+      shakha: item.shakha || '',
       deadline: normalizeBsDate(item.deadline),
       assignmentType: item.assignmentType,
     };
@@ -208,6 +221,8 @@ export function buildAssignmentEvents(
         complaintId: complaint.id,
         assignedTo,
         assignedAt,
+        mahashakha: complaint.mahashakha || '',
+        shakha: complaint.shakha || '',
         deadline: normalizeBsDate(complaint.deadline),
       });
       byComplaint.set(complaint.id, list);
@@ -219,7 +234,7 @@ export function buildAssignmentEvents(
     .sort((a, b) => (bsDateToSerial(a.assignedAt) || 0) - (bsDateToSerial(b.assignedAt) || 0));
 }
 
-function statusAtDate(
+export function statusAtDate(
   complaint: Complaint,
   history: ComplaintStatusHistory[],
   date: string,
@@ -252,21 +267,37 @@ export function buildResolutionEvents(
   statusHistory: ComplaintStatusHistory[]
 ): ResolutionEvent[] {
   const result = new Map<string, ResolutionEvent>();
+  const complaintById = new Map(complaints.map((complaint) => [complaint.id, complaint]));
   statusHistory.forEach((item) => {
     if (item.newStatus !== 'resolved') return;
     const resolvedAt = normalizeBsDate(item.changedAt);
     if (!resolvedAt) return;
-    const assignedTo = (item.assignedTo || latestAssignmentAt(assignmentEvents, item.complaintId, resolvedAt) || '').trim();
+    const assignment = latestAssignmentEventAt(assignmentEvents, item.complaintId, resolvedAt);
+    const assignedTo = (item.assignedTo || assignment?.assignedTo || '').trim();
     if (!assignedTo) return;
-    const event = { complaintId: item.complaintId, assignedTo, resolvedAt };
+    const complaint = complaintById.get(item.complaintId);
+    const event = {
+      complaintId: item.complaintId,
+      assignedTo,
+      resolvedAt,
+      mahashakha: item.mahashakha || assignment?.mahashakha || complaint?.mahashakha || '',
+      shakha: item.shakha || assignment?.shakha || complaint?.shakha || '',
+    };
     result.set(`${item.complaintId}:${resolvedAt}:${assignedTo.toLowerCase()}`, event);
   });
   complaints.forEach((complaint) => {
     const resolvedAt = normalizeBsDate(complaint.disposedAt);
     if (!resolvedAt) return;
-    const assignedTo = (latestAssignmentAt(assignmentEvents, complaint.id, resolvedAt) || '').trim();
+    const assignment = latestAssignmentEventAt(assignmentEvents, complaint.id, resolvedAt);
+    const assignedTo = (assignment?.assignedTo || '').trim();
     if (!assignedTo) return;
-    const event = { complaintId: complaint.id, assignedTo, resolvedAt };
+    const event = {
+      complaintId: complaint.id,
+      assignedTo,
+      resolvedAt,
+      mahashakha: assignment?.mahashakha || complaint.mahashakha || '',
+      shakha: assignment?.shakha || complaint.shakha || '',
+    };
     result.set(`${complaint.id}:${resolvedAt}:${assignedTo.toLowerCase()}`, event);
   });
   return Array.from(result.values());
@@ -277,6 +308,14 @@ function latestAssignmentAt(
   complaintId: string,
   date: string
 ): string {
+  return latestAssignmentEventAt(events, complaintId, date)?.assignedTo || '';
+}
+
+function latestAssignmentEventAt(
+  events: AssignmentEvent[],
+  complaintId: string,
+  date: string
+): AssignmentEvent | undefined {
   const list = assignmentIndex(events).get(complaintId) || [];
   let low = 0;
   let high = list.length - 1;
@@ -290,7 +329,7 @@ function latestAssignmentAt(
       high = middle - 1;
     }
   }
-  return latest >= 0 ? list[latest].assignedTo : '';
+  return latest >= 0 ? list[latest] : undefined;
 }
 
 function weightFor(complaint?: Complaint): number {
@@ -404,32 +443,157 @@ export function getOfficerBucketMetrics(
     const eventDate = normalizeBsDate(event.changedAt);
     return eventDate && eventDate <= bucket.to;
   });
-  const durations = resolutionEvents
+  const resolutionDurations = resolutionEvents
     .filter((event) => ownerMatches(event.assignedTo) && event.resolvedAt >= bucket.from && event.resolvedAt <= bucket.to)
-    .map((event) => {
+    .flatMap((event) => {
       const assignments = assignmentIndex(assignmentEvents).get(event.complaintId) || [];
       const assignment = assignments.slice().reverse().find((item) =>
         ownerMatches(item.assignedTo) && item.assignedAt <= event.resolvedAt
       );
       const start = assignment ? bsDateToSerial(assignment.assignedAt) : null;
       const end = bsDateToSerial(event.resolvedAt);
-      return start === null || end === null || end < start ? null : end - start;
-    })
-    .filter((value): value is number => value !== null);
+      return start === null || end === null || end < start
+        ? []
+        : [{ key: `${event.complaintId}:${event.resolvedAt}`, days: end - start }];
+    });
 
   return {
     assignedIds,
     resolvedIds,
+    resolutionDurations,
     activeIds,
     progressIds,
+    exposureIds: Array.from(exposureIds),
     activeHistoryComplete,
     overdueIds,
     weightedActive: activeIds.reduce((sum, id) => sum + weightFor(complaintById.get(id)), 0),
     performanceScore: exposureWeight > 0 && hasRecordedOutcome
       ? Math.round((resolvedWeight / exposureWeight) * 100)
       : null,
-    averageResolutionDays: durations.length
-      ? Math.round(durations.reduce((sum, value) => sum + value, 0) / durations.length)
+    averageResolutionDays: resolutionDurations.length
+      ? Math.round(resolutionDurations.reduce((sum, item) => sum + item.days, 0) / resolutionDurations.length)
+      : null,
+  };
+}
+
+export function getOrganizationBucketMetrics(
+  scope: { mahashakha: string; shakha?: string },
+  bucket: TimelineBucket,
+  complaints: Complaint[],
+  assignmentEvents: AssignmentEvent[],
+  resolutionEvents: ResolutionEvent[],
+  statusHistory: ComplaintStatusHistory[],
+  today: string,
+  statusFilter: ComplaintStatus | 'all' = 'all'
+): OfficerBucketMetrics {
+  const matchesScope = (mahashakha?: string, shakha?: string) => {
+    const branch = canonicalShakha(shakha || '');
+    const division = canonicalMahashakha(mahashakha || '') || parentMahashakhaForShakha(branch);
+    return scope.shakha
+      ? branch === canonicalShakha(scope.shakha)
+      : division === canonicalMahashakha(scope.mahashakha);
+  };
+  const complaintById = new Map(complaints.map((item) => [item.id, item]));
+  const assignedIds = Array.from(new Set(assignmentEvents
+    .filter((event) => {
+      const complaint = complaintById.get(event.complaintId);
+      return matchesScope(event.mahashakha, event.shakha) &&
+        event.assignedAt >= bucket.from &&
+        event.assignedAt <= bucket.to &&
+        (complaint
+          ? selectedByStatus(complaint, statusFilter, statusHistory, event.assignedAt, today)
+          : statusFilter === 'all');
+    })
+    .map((event) => event.complaintId)));
+  const resolvedIds = Array.from(new Set(resolutionEvents
+    .filter((event) => {
+      const complaint = complaintById.get(event.complaintId);
+      return matchesScope(event.mahashakha, event.shakha) &&
+        event.resolvedAt >= bucket.from &&
+        event.resolvedAt <= bucket.to &&
+        (complaint
+          ? selectedByStatus(complaint, statusFilter, statusHistory, event.resolvedAt, today)
+          : statusFilter === 'all');
+    })
+    .map((event) => event.complaintId)));
+
+  let activeHistoryComplete = true;
+  const activeAtDate = (date: string) => {
+    const activeIds: string[] = [];
+    const progressIds: string[] = [];
+    const overdueIds: string[] = [];
+    complaints.forEach((complaint) => {
+      const assignment = latestAssignmentEventAt(assignmentEvents, complaint.id, date);
+      const inCurrentScope = matchesScope(complaint.mahashakha, complaint.shakha);
+      const inScope = assignment
+        ? matchesScope(assignment.mahashakha, assignment.shakha)
+        : date >= today && inCurrentScope;
+      if (!inScope) return;
+      const status = assignment
+        ? statusAtDate(complaint, statusHistory, date, today)
+        : date >= today ? complaint.status : null;
+      if (status === null) {
+        activeHistoryComplete = false;
+        return;
+      }
+      if (!selectedByStatus(complaint, statusFilter, statusHistory, date, today)) return;
+      if (status !== 'resolved') activeIds.push(complaint.id);
+      if (status === 'progress') progressIds.push(complaint.id);
+      const deadline = assignment?.deadline || (
+        date >= today ? normalizeBsDate(complaint.deadline) : ''
+      );
+      if (status !== 'resolved' && deadline && deadline < date) overdueIds.push(complaint.id);
+    });
+    return { activeIds, progressIds, overdueIds };
+  };
+  const current = activeAtDate(bucket.to);
+  const baseline = activeAtDate(shiftBsDate(bucket.from, -1));
+  const exposureIds = Array.from(new Set([
+    ...baseline.activeIds,
+    ...assignedIds,
+    ...resolvedIds,
+  ]));
+  const resolvedWeight = resolvedIds.reduce((sum, id) => sum + weightFor(complaintById.get(id)), 0);
+  const exposureWeight = exposureIds.reduce((sum, id) => sum + weightFor(complaintById.get(id)), 0);
+  const hasRecordedOutcome = resolvedIds.length > 0 || statusHistory.some((event) => {
+    const eventDate = normalizeBsDate(event.changedAt);
+    const complaint = complaintById.get(event.complaintId);
+    return matchesScope(event.mahashakha || complaint?.mahashakha, event.shakha || complaint?.shakha) &&
+      exposureIds.includes(event.complaintId) &&
+      eventDate !== '' &&
+      eventDate <= bucket.to;
+  });
+  const resolutionDurations = resolutionEvents
+    .filter((event) =>
+      matchesScope(event.mahashakha, event.shakha) &&
+      event.resolvedAt >= bucket.from &&
+      event.resolvedAt <= bucket.to
+    )
+    .flatMap((event) => {
+      const assignment = latestAssignmentEventAt(assignmentEvents, event.complaintId, event.resolvedAt);
+      if (!assignment || !matchesScope(assignment.mahashakha, assignment.shakha)) return [];
+      const start = bsDateToSerial(assignment.assignedAt);
+      const end = bsDateToSerial(event.resolvedAt);
+      return start === null || end === null || end < start
+        ? []
+        : [{ key: `${event.complaintId}:${event.resolvedAt}`, days: end - start }];
+    });
+
+  return {
+    assignedIds,
+    resolvedIds,
+    resolutionDurations,
+    activeIds: current.activeIds,
+    progressIds: current.progressIds,
+    exposureIds,
+    activeHistoryComplete,
+    overdueIds: current.overdueIds,
+    weightedActive: current.activeIds.reduce((sum, id) => sum + weightFor(complaintById.get(id)), 0),
+    performanceScore: exposureWeight > 0 && hasRecordedOutcome
+      ? Math.round((resolvedWeight / exposureWeight) * 100)
+      : null,
+    averageResolutionDays: resolutionDurations.length
+      ? Math.round(resolutionDurations.reduce((sum, item) => sum + item.days, 0) / resolutionDurations.length)
       : null,
   };
 }

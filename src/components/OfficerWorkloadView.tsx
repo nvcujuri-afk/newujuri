@@ -4,10 +4,19 @@ import {
   BarChart3,
   CheckCircle2,
   Clock3,
+  Download,
   Filter,
+  Printer,
   Search,
   TrendingUp,
+  Users,
 } from 'lucide-react';
+import {
+  MAHASHAKHA_STRUCTURE,
+  canonicalMahashakha,
+  canonicalShakha,
+  parentMahashakhaForShakha,
+} from '../data/nepalData';
 import type {
   Complaint,
   ComplaintAssignmentHistory,
@@ -20,6 +29,7 @@ import {
   buildResolutionEvents,
   buildTimelineBuckets,
   createDefaultTimelineRange,
+  getOrganizationBucketMetrics,
   getOfficerBucketMetrics,
   getPreviousTimelineRange,
   normalizeBsDate,
@@ -28,11 +38,12 @@ import {
   type TimelineRange,
 } from '../utils/officerAnalytics';
 import { getCurrentNepaliDate, getDaysInBsMonth, latinToDevanagari } from '../utils/nepaliCalendar';
-import { statusLabelNepali } from '../utils/exportUtils';
+import { exportRecordsToExcel, statusLabelNepali } from '../utils/exportUtils';
 import { NepaliDatePicker } from './ui/Primitives';
 
 interface OfficerWorkloadViewProps {
   user: User;
+  loading?: boolean;
   complaints: Complaint[];
   users: User[];
   assignmentHistory: ComplaintAssignmentHistory[];
@@ -53,6 +64,7 @@ interface OfficerSummary {
   weightedActive: number;
   assignedInPeriod: number;
   resolvedInPeriod: number;
+  resolutionDurations: Array<{ key: string; days: number }>;
   score: number | null;
   previousAssignedInPeriod: number | null;
   previousResolvedInPeriod: number | null;
@@ -61,6 +73,45 @@ interface OfficerSummary {
   activeIds: string[];
   resolvedIds: string[];
   timeline: ReturnType<typeof getOfficerBucketMetrics>[];
+}
+
+type AnalyticsTier = 'division' | 'branch' | 'officer';
+type AnalyticsSort = 'assigned' | 'overdue' | 'score';
+
+interface AnalyticsTimelinePoint {
+  label: string;
+  progress: number;
+  assigned: number;
+  resolved: number;
+  score: number | null;
+  activeIds: string[];
+  assignedIds: string[];
+  resolvedIds: string[];
+  progressIds: string[];
+  overdueIds: string[];
+  exposureIds: string[];
+}
+
+interface AnalyticsRow {
+  key: string;
+  name: string;
+  division: string;
+  branch: string;
+  officer?: User;
+  assigned: number;
+  pending: number;
+  progress: number;
+  resolved: number;
+  overdue: number;
+  weightedActive: number;
+  assignedInPeriod: number;
+  resolvedInPeriod: number;
+  disposalRate: number | null;
+  averageDays: number | null;
+  score: number | null;
+  activeIds: string[];
+  overdueIds: string[];
+  timeline: AnalyticsTimelinePoint[];
 }
 
 const CHART_COLORS = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#db2777', '#0891b2'];
@@ -75,7 +126,7 @@ const selectClass = `${inputClass} cursor-pointer`;
 function uniqueUsers(users: User[]): User[] {
   const seen = new Set<string>();
   return users.filter((item) => {
-    if (item.role !== 'officer' || item.status === 'inactive') return false;
+    if (item.role !== 'officer') return false;
     const key = item.username.trim().toLowerCase();
     if (!key || seen.has(key)) return false;
     seen.add(key);
@@ -113,6 +164,12 @@ function hasOfficerScope(user: User, officer: User): boolean {
   return officer.username.toLowerCase() === user.username.toLowerCase();
 }
 
+function complaintWeight(complaint?: Complaint): number {
+  const storedWeight = Number(complaint?.complexityWeight);
+  if (Number.isFinite(storedWeight) && storedWeight > 0) return storedWeight;
+  return { low: 1, medium: 1.5, high: 2 }[complaint?.complexityLevel || 'low'];
+}
+
 function SummaryCard({
   icon: Icon,
   label,
@@ -133,8 +190,313 @@ function SummaryCard({
   );
 }
 
+function AdminAnalyticsPanel({
+  divisions,
+  branches,
+  officers,
+  periodLabel,
+  complaintWeights,
+  loading,
+  hasAssignments,
+  hasStatuses,
+  onSelectDivision,
+  onSelectBranch,
+  onViewOfficer,
+}: {
+  divisions: AnalyticsRow[];
+  branches: AnalyticsRow[];
+  officers: AnalyticsRow[];
+  periodLabel: string;
+  complaintWeights: Map<string, number>;
+  loading: boolean;
+  hasAssignments: boolean;
+  hasStatuses: boolean;
+  onSelectDivision: (division: string) => void;
+  onSelectBranch: (division: string, branch: string) => void;
+  onViewOfficer: (officer: User, complaintIds: string[]) => void;
+}) {
+  const [tier, setTier] = useState<AnalyticsTier>('division');
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<AnalyticsSort>('assigned');
+  const [descending, setDescending] = useState(true);
+  const sourceRows = tier === 'division' ? divisions : tier === 'branch' ? branches : officers;
+  const rows = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    return sourceRows
+      .filter((row) => !query || `${row.name} ${row.division} ${row.branch} ${row.officer?.username || ''}`.toLocaleLowerCase().includes(query))
+      .slice()
+      .sort((a, b) => {
+        const left = sort === 'score' ? a.score ?? -1 : a[sort];
+        const right = sort === 'score' ? b.score ?? -1 : b[sort];
+        return (descending ? -1 : 1) * (left - right) || a.name.localeCompare(b.name);
+      });
+  }, [sourceRows, search, sort, descending]);
+  const maxWorkload = Math.max(1, ...rows.map((row) => row.assigned));
+  const maxScore = Math.max(1, ...rows.map((row) => row.score ?? 0));
+  const timeline = useMemo(() => {
+    const count = Math.max(0, ...rows.map((row) => row.timeline.length));
+    return Array.from({ length: count }, (_, index) => {
+      const points = rows.map((row) => row.timeline[index]).filter(Boolean);
+      const activeIds = Array.from(new Set(points.flatMap((point) => point.activeIds)));
+      const assigned = new Set(points.flatMap((point) => point.assignedIds));
+      const resolved = new Set(points.flatMap((point) => point.resolvedIds));
+      const exposure = new Set(points.flatMap((point) => point.exposureIds));
+      const progress = new Set(points.flatMap((point) => point.progressIds));
+      const overdue = new Set(points.flatMap((point) => point.overdueIds));
+      const resolvedWeight = Array.from(resolved).reduce((sum, id) => sum + (complaintWeights.get(id) || 1), 0);
+      const exposureWeight = Array.from(exposure).reduce((sum, id) => sum + (complaintWeights.get(id) || 1), 0);
+      return {
+        label: points[0]?.label || '',
+        activeIds,
+        assigned: assigned.size,
+        resolved: resolved.size,
+        progress: progress.size,
+        assignedIds: Array.from(assigned),
+        resolvedIds: Array.from(resolved),
+        progressIds: Array.from(progress),
+        overdueIds: Array.from(overdue),
+        exposureIds: Array.from(exposure),
+        score: exposureWeight > 0 && points.some((point) => point.score !== null)
+          ? Math.round((resolvedWeight / exposureWeight) * 100)
+          : null,
+      };
+    });
+  }, [rows, complaintWeights]);
+  const maxTrend = Math.max(1, ...timeline.map((point) => point.activeIds.length));
+  const maxChartScore = Math.max(1, ...timeline.map((point) => point.score ?? 0));
+  const statusTotal = rows.reduce((sum, row) => sum + row.pending + row.progress + row.resolved, 0);
+  const statusSegments = [
+    { key: 'pending', value: rows.reduce((sum, row) => sum + row.pending, 0), color: '#d97706', label: STATUS_LABELS.pending },
+    { key: 'progress', value: rows.reduce((sum, row) => sum + row.progress, 0), color: '#2563eb', label: STATUS_LABELS.progress },
+    { key: 'resolved', value: rows.reduce((sum, row) => sum + row.resolved, 0), color: '#059669', label: STATUS_LABELS.resolved },
+  ];
+  const periodAssignedIds = new Set(rows.flatMap((row) => row.timeline.flatMap((point) => point.assignedIds)));
+  const periodResolvedIds = new Set(rows.flatMap((row) => row.timeline.flatMap((point) => point.resolvedIds)));
+  const periodEnd = rows.map((row) => row.timeline[row.timeline.length - 1]).filter(Boolean);
+  const periodActiveIds = new Set(periodEnd.flatMap((point) => point.activeIds));
+  const periodProgressIds = new Set(periodEnd.flatMap((point) => point.progressIds));
+  const periodPendingIds = Array.from(periodActiveIds).filter((id) => !periodProgressIds.has(id));
+  const periodOverdueIds = new Set(periodEnd.flatMap((point) => point.overdueIds));
+
+  const selectRow = (row: AnalyticsRow) => {
+    if (tier === 'division') {
+      onSelectDivision(row.division);
+      setTier('branch');
+      return;
+    }
+    if (tier === 'branch') {
+      onSelectBranch(row.division, row.branch);
+      setTier('officer');
+      return;
+    }
+    if (row.officer) onViewOfficer(row.officer, row.activeIds);
+  };
+
+  const toggleSort = (next: AnalyticsSort) => {
+    if (sort === next) setDescending((value) => !value);
+    else {
+      setSort(next);
+      setDescending(true);
+    }
+  };
+
+  const exportRows = () => exportRecordsToExcel(
+    rows.map((row) => ({
+      तह: tier === 'division' ? 'महाशाखा' : tier === 'branch' ? 'शाखा' : 'अधिकृत',
+      नाम: row.name,
+      महाशाखा: row.division,
+      शाखा: row.branch,
+      'जिम्मेवारीमा रहेका': row.assigned,
+      [STATUS_LABELS.progress]: row.progress,
+      [STATUS_LABELS.resolved]: row.resolved,
+      [STATUS_LABELS.pending]: row.pending,
+      'म्याद नाघेका': row.overdue,
+      'भारित चालु कार्यभार': Number(row.weightedActive.toFixed(1)),
+      'अवधिमा प्राप्त': row.assignedInPeriod,
+      'अवधिमा फर्छ्यौट': row.resolvedInPeriod,
+      'फर्छ्यौट दर (%)': row.disposalRate,
+      'औसत फर्छ्यौट दिन': row.averageDays,
+      'कार्यसम्पादन स्कोर (%)': row.score,
+      'कार्यसम्पादन स्तर': row.score === null ? 'अपर्याप्त इतिहास' : 'स्कोर उपलब्ध (स्तर सीमा परिभाषित छैन)',
+    })),
+    `NVC_${tier}_Workload`,
+    `NVC_${tier}_Workload`
+  );
+
+  return (
+    <div className="space-y-4">
+      <section className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">संगठनगत कार्यभार तथा कार्यसम्पादन</h2>
+            <p className="mt-1 text-xs text-slate-500">तहगत विवरणमा क्लिक गरी महाशाखा → शाखा → अधिकृतमा जानुहोस्। ऐतिहासिक स्कोर विद्यमान जटिलता-भारित Assignment तथा Status History बाट गणना हुन्छ।</p>
+            <p className="mt-1 text-[10px] text-slate-400">स्कोर सीमामा आधारित आधिकारिक कार्यसम्पादन स्तर प्रणालीमा परिभाषित छैन; त्यसैले स्तर अनुमान गरिएको छैन.</p>
+          </div>
+          <div className="flex gap-2">
+            <button type="button" onClick={exportRows} className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-600 px-3 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400">
+              <Download className="h-3.5 w-3.5" /> Excel
+            </button>
+            <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200">
+              <Printer className="h-3.5 w-3.5" /> PDF / प्रिन्ट
+            </button>
+          </div>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="कार्यभार विश्लेषण तह">
+          {([
+            ['division', 'महाशाखागत विश्लेषण'],
+            ['branch', 'शाखागत विश्लेषण'],
+            ['officer', 'अधिकृतगत विश्लेषण'],
+          ] as const).map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={tier === id} onClick={() => setTier(id)} className={`rounded-lg px-3 py-2 text-xs font-medium ${tier === id ? 'bg-blue-700 text-white' : 'border border-slate-300 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {loading && <div role="status" className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800 dark:border-blue-900/50 dark:bg-blue-950/30 dark:text-blue-200">कार्यभार तथा इतिहास डाटा लोड हुँदैछ…</div>}
+      {!loading && !hasAssignments && <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">Assignment History उपलब्ध छैन। हालको जिम्मेवारी देखिन्छ, तर पुरानो समयरेखा वा ऐतिहासिक प्रदर्शन स्कोर उपलब्ध छैन।</div>}
+      {!loading && hasAssignments && !hasStatuses && <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">Status History उपलब्ध छैन; चयन गरिएको अवधिको ऐतिहासिक प्रदर्शन स्कोर देखाइएको छैन।</div>}
+
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+        <SummaryCard icon={Users} label="अवधिमा प्राप्त" value={latinToDevanagari(periodAssignedIds.size)} tone="text-blue-600" />
+        <SummaryCard icon={Clock3} label="अवधि अन्त्य चालु" value={latinToDevanagari(periodActiveIds.size)} tone="text-blue-600" />
+        <SummaryCard icon={Clock3} label={`अन्त्यमा ${STATUS_LABELS.progress}`} value={latinToDevanagari(periodProgressIds.size)} tone="text-sky-600" />
+        <SummaryCard icon={AlertTriangle} label={`अन्त्यमा ${STATUS_LABELS.pending}`} value={latinToDevanagari(periodPendingIds.length)} tone="text-amber-600" />
+        <SummaryCard icon={AlertTriangle} label="अन्त्यमा म्याद नाघेका" value={latinToDevanagari(periodOverdueIds.size)} tone="text-red-600" />
+        <SummaryCard icon={CheckCircle2} label="अवधिमा फर्छ्यौट" value={latinToDevanagari(periodResolvedIds.size)} tone="text-teal-600" />
+      </section>
+      <p className="-mt-2 text-[10px] text-slate-500">अवधि KPI अभिलेखित अधिकृत Assignment तथा Status History मा आधारित छन्। हालको महाशाखा/शाखा जिम्मेवारी र अवस्था तलको तालिकामा वास्तविक उजुरी डाटाबाट देखाइएको छ।</p>
+
+      <section className="grid gap-4 xl:grid-cols-2">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <h3 className="text-xs font-semibold">कार्यभार वितरण तथा स्थिति</h3>
+          <div className="mt-3 space-y-3">
+            {rows.slice(0, 10).map((row) => (
+              <button key={row.key} type="button" onClick={() => selectRow(row)} className="grid w-full grid-cols-[minmax(90px,150px)_1fr_42px] items-center gap-3 text-left">
+                <span className="truncate text-[11px] text-slate-600 dark:text-slate-300">{row.name}</span>
+                <span className="flex h-3 overflow-hidden rounded bg-slate-100 dark:bg-slate-800" title={`${STATUS_LABELS.pending}: ${row.pending}, ${STATUS_LABELS.progress}: ${row.progress}, ${STATUS_LABELS.resolved}: ${row.resolved}`}>
+                  <i className="bg-amber-500" style={{ width: `${row.pending / maxWorkload * 100}%` }} />
+                  <i className="bg-blue-600" style={{ width: `${row.progress / maxWorkload * 100}%` }} />
+                  <i className="bg-emerald-600" style={{ width: `${row.resolved / maxWorkload * 100}%` }} />
+                </span>
+                <span className="text-right text-[10px] tabular-nums text-slate-500">{latinToDevanagari(row.assigned)}</span>
+              </button>
+            ))}
+            {!rows.length && <p className="py-6 text-center text-xs text-slate-500">यस फिल्टरमा विवरण छैन।</p>}
+          </div>
+          <div className="mt-4 flex flex-wrap gap-3 text-[10px] text-slate-500">
+            {statusSegments.map((segment) => <span key={segment.key} className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-sm" style={{ backgroundColor: segment.color }} />{segment.label}</span>)}
+          </div>
+          <p className="mt-2 text-[10px] text-slate-400">स्थिति वितरण: {latinToDevanagari(statusTotal)} उजुरी</p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <h3 className="text-xs font-semibold">कार्यसम्पादन स्कोर तुलना</h3>
+          <div className="mt-3 space-y-3">
+            {rows.slice().sort((a, b) => (b.score ?? -1) - (a.score ?? -1)).slice(0, 10).map((row) => (
+              <button key={row.key} type="button" onClick={() => selectRow(row)} className="grid w-full grid-cols-[minmax(90px,150px)_1fr_46px] items-center gap-3 text-left">
+                <span className="truncate text-[11px] text-slate-600 dark:text-slate-300">{row.name}</span>
+                <span className="h-2 overflow-hidden rounded bg-slate-100 dark:bg-slate-800"><i className="block h-full rounded bg-emerald-600" style={{ width: `${Math.min(100, row.score ?? 0)}%` }} /></span>
+                <span className="text-right text-[10px] text-slate-500">{row.score === null ? '—' : `${latinToDevanagari(row.score)}%`}</span>
+              </button>
+            ))}
+            {!rows.some((row) => row.score !== null) && <p className="py-6 text-center text-xs text-slate-500">चयन गरिएको अवधिका लागि पर्याप्त वास्तविक Status History उपलब्ध छैन।</p>}
+          </div>
+          <p className="mt-3 text-[10px] text-slate-400">फर्छ्यौट स्कोर = जटिलता-भारित फर्छ्यौट ÷ जटिलता-भारित जिम्मेवारी। डेटा दोहोरो गनिएको छैन।</p>
+        </div>
+      </section>
+
+      <section className="grid gap-4 xl:grid-cols-2">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <h3 className="text-xs font-semibold">समयरेखा: चालु कार्यभार र स्कोर</h3>
+          {timeline.length > 0 ? (
+            <div className="mt-3 overflow-x-auto">
+              <svg viewBox={`0 0 760 220`} className="min-w-[620px] w-full" role="img" aria-label={`Timeline workload and performance ${periodLabel}`}>
+                {[0, 1, 2, 3].map((line) => <line key={line} x1="42" x2="742" y1={20 + line * 48} y2={20 + line * 48} stroke="#e2e8f0" strokeDasharray="3 4" />)}
+                {timeline.length > 1 && <polyline fill="none" stroke="#2563eb" strokeWidth="2" points={timeline.map((point, index) => `${42 + index * 700 / (timeline.length - 1)},${180 - point.activeIds.length / maxTrend * 130}`).join(' ')} />}
+                {timeline.filter((point) => point.score !== null).length > 1 && <polyline fill="none" stroke="#059669" strokeWidth="2" points={timeline.map((point, index) => point.score === null ? '' : `${42 + index * 700 / (timeline.length - 1)},${180 - point.score / maxChartScore * 130}`).filter(Boolean).join(' ')} />}
+                {timeline.map((point, index) => {
+                  const step = timeline.length > 1 ? 700 / (timeline.length - 1) : 0;
+                  const x = 42 + (timeline.length === 1 ? 350 : index * step);
+                  const y = 180 - (point.activeIds.length / maxTrend) * 130;
+                  const scoreY = point.score === null ? null : 180 - (point.score / maxChartScore) * 130;
+                  return (
+                    <g key={`${point.label}-${index}`}>
+                      <circle cx={x} cy={y} r="4" fill="#2563eb">
+                        <title>{point.label} · चालु {point.activeIds.length} · प्राप्त {point.assigned} · फर्छ्यौट {point.resolved}</title>
+                      </circle>
+                      {scoreY !== null && <circle cx={x} cy={scoreY} r="3" fill="#059669"><title>{point.label} · स्कोर {point.score}%</title></circle>}
+                    </g>
+                  );
+                })}
+                <text x="42" y="207" className="fill-slate-500 text-[9px]">{timeline[0].label}</text>
+                <text x="742" y="207" textAnchor="end" className="fill-slate-500 text-[9px]">{timeline[timeline.length - 1].label}</text>
+              </svg>
+              <div className="mt-2 flex gap-4 text-[10px] text-slate-500"><span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-full bg-blue-600" />चालु उजुरी</span><span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-full bg-emerald-600" />कार्यसम्पादन स्कोर</span></div>
+            </div>
+          ) : <p className="py-6 text-center text-xs text-slate-500">चयन गरिएको अवधिमा ऐतिहासिक तथ्याङ्क उपलब्ध छैन।</p>}
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <h3 className="text-xs font-semibold">कार्यभार र कार्यसम्पादन सम्बन्ध</h3>
+          <div className="mt-3 overflow-x-auto">
+            <svg viewBox="0 0 420 220" className="min-w-[340px] w-full" role="img" aria-label="Workload versus performance">
+              <line x1="42" y1="180" x2="405" y2="180" stroke="#94a3b8" />
+              <line x1="42" y1="18" x2="42" y2="180" stroke="#94a3b8" />
+              {rows.map((row, index) => {
+                if (row.score === null) return null;
+                const x = 48 + Math.min(350, row.weightedActive / Math.max(1, ...rows.map((item) => item.weightedActive)) * 350);
+                const y = 175 - row.score / 100 * 150;
+                return <circle key={row.key} cx={x} cy={y} r="5" fill={CHART_COLORS[index % CHART_COLORS.length]} className="cursor-pointer" onClick={() => selectRow(row)}><title>{row.name} · भार {row.weightedActive.toFixed(1)} · स्कोर {row.score}%</title></circle>;
+              })}
+              <text x="210" y="210" textAnchor="middle" className="fill-slate-500 text-[9px]">भारित चालु कार्यभार →</text>
+              <text x="12" y="18" className="fill-slate-500 text-[9px]">स्कोर</text>
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 dark:border-slate-800">
+          <div><h3 className="text-xs font-semibold">{tier === 'division' ? 'महाशाखागत' : tier === 'branch' ? 'शाखागत' : 'अधिकृतगत'} कार्यभार तथा कार्यसम्पादन तालिका</h3><p className="mt-1 text-[10px] text-slate-500">{periodLabel}</p></div>
+          <div className="relative min-w-[180px]">
+            <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+            <input className={`${inputClass} pl-8`} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="खोज्नुहोस्" aria-label="तालिका खोज्नुहोस्" />
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[1050px] text-left text-xs">
+            <thead className="bg-slate-50 text-[10px] text-slate-500 dark:bg-slate-950">
+              <tr>
+                <th className="px-4 py-3">नाम</th>
+                <th className="px-3 py-3"><button type="button" onClick={() => toggleSort('assigned')}>जिम्मेवारी {sort === 'assigned' ? descending ? '↓' : '↑' : ''}</button></th>
+                <th className="px-3 py-3">{STATUS_LABELS.progress}</th><th className="px-3 py-3">{STATUS_LABELS.resolved}</th><th className="px-3 py-3">{STATUS_LABELS.pending}</th>
+                <th className="px-3 py-3"><button type="button" onClick={() => toggleSort('overdue')}>म्याद नाघेका {sort === 'overdue' ? descending ? '↓' : '↑' : ''}</button></th>
+                <th className="px-3 py-3">फर्छ्यौट दर</th><th className="px-3 py-3">अवधिमा प्राप्त / फर्छ्यौट</th><th className="px-3 py-3">औसत दिन</th>
+                <th className="px-3 py-3"><button type="button" onClick={() => toggleSort('score')}>स्कोर {sort === 'score' ? descending ? '↓' : '↑' : ''}</button></th><th className="px-4 py-3">कार्यसम्पादन स्तर</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {rows.map((row) => (
+                <tr key={row.key} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                  <td className="px-4 py-3"><button type="button" onClick={() => selectRow(row)} className="text-left font-medium text-blue-700 hover:underline dark:text-blue-400">{row.name}<span className="block text-[10px] font-normal text-slate-500">{[row.division, row.branch].filter(Boolean).join(' · ')}</span></button></td>
+                  <td className="px-3 py-3">{latinToDevanagari(row.assigned)}</td><td className="px-3 py-3">{latinToDevanagari(row.progress)}</td><td className="px-3 py-3">{latinToDevanagari(row.resolved)}</td><td className="px-3 py-3">{latinToDevanagari(row.pending)}</td>
+                  <td className="px-3 py-3 text-red-600">{latinToDevanagari(row.overdue)}</td><td className="px-3 py-3">{row.disposalRate === null ? '—' : `${latinToDevanagari(row.disposalRate)}%`}</td><td className="px-3 py-3">{latinToDevanagari(row.assignedInPeriod)} / {latinToDevanagari(row.resolvedInPeriod)}</td><td className="px-3 py-3">{row.averageDays === null ? 'अपर्याप्त' : latinToDevanagari(row.averageDays)}</td>
+                  <td className="px-3 py-3">{row.score === null ? 'अपर्याप्त' : `${latinToDevanagari(row.score)}%`}</td><td className="px-4 py-3 text-[10px] text-slate-500">{row.score === null ? 'इतिहास अपर्याप्त' : 'स्कोर उपलब्ध'}</td>
+                </tr>
+              ))}
+              {!rows.length && <tr><td colSpan={11} className="px-4 py-8 text-center text-xs text-slate-500">यस फिल्टरमा विवरण उपलब्ध छैन।</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export function OfficerWorkloadView({
   user,
+  loading = false,
   complaints,
   users,
   assignmentHistory,
@@ -157,19 +519,27 @@ export function OfficerWorkloadView({
   const [showOfficerPicker, setShowOfficerPicker] = useState(false);
 
   const scopedOfficers = useMemo(
-    () => uniqueUsers(users).filter((officer) => hasOfficerScope(user, officer)),
+    () => uniqueUsers(users)
+      .filter((officer) => user.role === 'admin' || officer.status !== 'inactive')
+      .filter((officer) => hasOfficerScope(user, officer)),
     [users, user]
   );
   const divisions = useMemo(
-    () => Array.from(new Set(scopedOfficers.map((officer) => officer.mahashakha).filter(Boolean))).sort(),
-    [scopedOfficers]
+    () => user.role === 'admin'
+      ? Object.keys(MAHASHAKHA_STRUCTURE)
+      : Array.from(new Set(scopedOfficers.map((officer) => officer.mahashakha).filter(Boolean))).sort(),
+    [scopedOfficers, user.role]
   );
   const branches = useMemo(
-    () => Array.from(new Set(scopedOfficers
-      .filter((officer) => !divisionFilter || officer.mahashakha === divisionFilter)
-      .map((officer) => officer.shakha)
-      .filter(Boolean))).sort(),
-    [scopedOfficers, divisionFilter]
+    () => user.role === 'admin'
+      ? Object.entries(MAHASHAKHA_STRUCTURE)
+        .filter(([division]) => !divisionFilter || division === divisionFilter)
+        .flatMap(([, branchNames]) => branchNames)
+      : Array.from(new Set(scopedOfficers
+        .filter((officer) => !divisionFilter || officer.mahashakha === divisionFilter)
+        .map((officer) => officer.shakha)
+        .filter(Boolean))).sort(),
+    [scopedOfficers, divisionFilter, user.role]
   );
   const orgOfficers = useMemo(
     () => scopedOfficers.filter((officer) =>
@@ -208,8 +578,12 @@ export function OfficerWorkloadView({
     branch?: string
   ) => {
     const complaint = complaintById.get(complaintId);
-    if (divisionFilter && (complaint?.mahashakha || division) !== divisionFilter) return false;
-    if (branchFilter && (complaint?.shakha || branch) !== branchFilter) return false;
+    const historicalBranch = canonicalShakha(branch || '') || canonicalShakha(complaint?.shakha || '');
+    const historicalDivision = canonicalMahashakha(division || '') ||
+      parentMahashakhaForShakha(historicalBranch) ||
+      canonicalMahashakha(complaint?.mahashakha || '');
+    if (divisionFilter && historicalDivision !== divisionFilter) return false;
+    if (branchFilter && historicalBranch !== branchFilter) return false;
     if (complexityFilter !== 'all' &&
         (!complaint || (complaint.complexityLevel || 'low') !== complexityFilter)) return false;
     if (sourceFilter !== 'all' && (!complaint || complaint.source !== sourceFilter)) return false;
@@ -234,6 +608,29 @@ export function OfficerWorkloadView({
   const resolutionEvents = useMemo(
     () => buildResolutionEvents(filteredComplaints, assignmentEvents, filteredStatuses),
     [filteredComplaints, assignmentEvents, filteredStatuses]
+  );
+  const ownerFilterActive = user.role === 'admin' && (officerSelectionActive || Boolean(officerSearch));
+  const selectedOwnerNames = useMemo(
+    () => new Set(visibleOfficers.map((officer) => officer.username.toLowerCase())),
+    [visibleOfficers]
+  );
+  const analyticsAssignmentEvents = useMemo(
+    () => ownerFilterActive
+      ? assignmentEvents.filter((event) => selectedOwnerNames.has(event.assignedTo.toLowerCase()))
+      : assignmentEvents,
+    [assignmentEvents, ownerFilterActive, selectedOwnerNames]
+  );
+  const analyticsResolutionEvents = useMemo(
+    () => ownerFilterActive
+      ? resolutionEvents.filter((event) => selectedOwnerNames.has(event.assignedTo.toLowerCase()))
+      : resolutionEvents,
+    [resolutionEvents, ownerFilterActive, selectedOwnerNames]
+  );
+  const analyticsStatusHistory = useMemo(
+    () => ownerFilterActive
+      ? filteredStatuses.filter((event) => selectedOwnerNames.has((event.assignedTo || '').toLowerCase()))
+      : filteredStatuses,
+    [filteredStatuses, ownerFilterActive, selectedOwnerNames]
   );
   const buckets = useMemo(
     () => buildTimelineBuckets(period, range),
@@ -356,9 +753,9 @@ export function OfficerWorkloadView({
     const previousScore = previousExposureWeight > 0 && previousHasOutcome
       ? Math.round((previousResolvedWeight / previousExposureWeight) * 100)
       : null;
-    const durationValues = timeline
-      .map((item) => item.averageResolutionDays)
-      .filter((value): value is number => value !== null);
+    const resolutionDurations = Array.from(new Map(
+      timeline.flatMap((item) => item.resolutionDurations).map((item) => [item.key, item])
+    ).values());
     return {
       officer,
       assigned: assigned.length,
@@ -370,12 +767,13 @@ export function OfficerWorkloadView({
         sum + (complaint.complexityWeight || ({ low: 1, medium: 1.5, high: 2 }[complaint.complexityLevel || 'low'])), 0),
       assignedInPeriod: assignedIds.size,
       resolvedInPeriod: resolvedIds.size,
+      resolutionDurations,
       score,
       previousAssignedInPeriod: comparePrevious ? previousAssignedIds.size : null,
       previousResolvedInPeriod: comparePrevious ? previousResolvedIds.size : null,
       previousScore: comparePrevious ? previousScore : null,
-      averageDays: durationValues.length
-        ? Math.round(durationValues.reduce((sum, item) => sum + item, 0) / durationValues.length)
+      averageDays: resolutionDurations.length
+        ? Math.round(resolutionDurations.reduce((sum, item) => sum + item.days, 0) / resolutionDurations.length)
         : null,
       activeIds: active.map((item) => item.id),
       resolvedIds: resolved.map((item) => item.id),
@@ -396,6 +794,153 @@ export function OfficerWorkloadView({
     previousBuckets,
     previousRange,
   ]);
+
+  const historyComplaints = useMemo(
+    () => complaints.filter((complaint) =>
+      (complexityFilter === 'all' || (complaint.complexityLevel || 'low') === complexityFilter) &&
+      (sourceFilter === 'all' || complaint.source === sourceFilter)
+    ),
+    [complaints, complexityFilter, sourceFilter]
+  );
+  const historyComplaintWeights = useMemo(
+    () => new Map(historyComplaints.map((complaint) => [complaint.id, complaintWeight(complaint)])),
+    [historyComplaints]
+  );
+  const aggregateOrganization = (
+    name: string,
+    division: string,
+    branch: string,
+    groupComplaints: Complaint[]
+  ): AnalyticsRow => {
+    const ownerFiltered = ownerFilterActive
+      ? groupComplaints.filter((complaint) => selectedOwnerNames.has((complaint.assignedTo || '').toLowerCase()))
+      : groupComplaints;
+    const scopedItems = ownerFiltered.filter((complaint) =>
+      statusFilter === 'all' || complaint.status === statusFilter
+    );
+    const activeItems = scopedItems.filter((complaint) => complaint.status !== 'resolved');
+    const activeIds = activeItems.map((complaint) => complaint.id);
+    const metrics = buckets.map((bucket) => getOrganizationBucketMetrics(
+      { mahashakha: division, shakha: branch || undefined },
+      bucket,
+      historyComplaints,
+      analyticsAssignmentEvents,
+      analyticsResolutionEvents,
+      analyticsStatusHistory,
+      today,
+      statusFilter
+    ));
+    const assignedIds = Array.from(new Set(metrics.flatMap((metric) => metric.assignedIds)));
+    const resolvedIds = Array.from(new Set(metrics.flatMap((metric) => metric.resolvedIds)));
+    const exposureIds = Array.from(new Set(metrics.flatMap((metric) => metric.exposureIds)));
+    const exposureWeight = exposureIds.reduce((sum, id) => sum + (historyComplaintWeights.get(id) || 1), 0);
+    const resolvedWeight = resolvedIds.reduce((sum, id) => sum + (historyComplaintWeights.get(id) || 1), 0);
+    const hasRecordedOutcome = metrics.some((metric) => metric.performanceScore !== null);
+    const resolutionDurations = Array.from(new Map(
+      metrics.flatMap((metric) => metric.resolutionDurations).map((item) => [item.key, item])
+    ).values());
+    const timeline = metrics.map((metric, index) => ({
+      label: buckets[index]?.label || '',
+      activeIds: metric.activeIds,
+      overdueIds: metric.overdueIds,
+      progress: metric.progressIds.length,
+      progressIds: metric.progressIds,
+      assigned: metric.assignedIds.length,
+      assignedIds: metric.assignedIds,
+      resolved: metric.resolvedIds.length,
+      resolvedIds: metric.resolvedIds,
+      exposureIds: metric.exposureIds,
+      score: metric.performanceScore,
+    }));
+    const resolved = scopedItems.filter((complaint) => complaint.status === 'resolved').length;
+    return {
+      key: `${division}:${branch || name}`,
+      name,
+      division,
+      branch,
+      assigned: scopedItems.length,
+      pending: activeItems.filter((complaint) => complaint.status === 'pending').length,
+      progress: activeItems.filter((complaint) => complaint.status === 'progress').length,
+      resolved,
+      overdue: activeItems.filter((complaint) =>
+        Boolean(complaint.deadline && normalizeBsDate(complaint.deadline) < today)
+      ).length,
+      weightedActive: activeItems.reduce((sum, complaint) => sum + complaintWeight(complaint), 0),
+      assignedInPeriod: assignedIds.length,
+      resolvedInPeriod: resolvedIds.length,
+      disposalRate: scopedItems.length ? Math.round((resolved / scopedItems.length) * 100) : null,
+      averageDays: resolutionDurations.length
+        ? Math.round(resolutionDurations.reduce((sum, item) => sum + item.days, 0) / resolutionDurations.length)
+        : null,
+      score: exposureWeight > 0 && hasRecordedOutcome
+        ? Math.round((resolvedWeight / exposureWeight) * 100)
+        : null,
+      activeIds,
+      overdueIds: activeItems.filter((complaint) =>
+        Boolean(complaint.deadline && normalizeBsDate(complaint.deadline) < today)
+      ).map((complaint) => complaint.id),
+      timeline,
+    };
+  };
+  const divisionRows = useMemo(() => Object.entries(MAHASHAKHA_STRUCTURE)
+    .filter(([division, branchNames]) =>
+      (!divisionFilter || division === divisionFilter) &&
+      (!branchFilter || branchNames.includes(branchFilter))
+    )
+    .map(([division, branchNames]) => aggregateOrganization(
+      division,
+      division,
+      '',
+      filteredComplaints.filter((complaint) =>
+        complaint.mahashakha === division ||
+        (!complaint.mahashakha && branchNames.includes(complaint.shakha))
+      )
+    )), [divisionFilter, branchFilter, filteredComplaints, historyComplaints, statusFilter, buckets, historyComplaintWeights, analyticsAssignmentEvents, analyticsResolutionEvents, analyticsStatusHistory, today, ownerFilterActive, selectedOwnerNames]);
+  const branchRows = useMemo(() => Object.entries(MAHASHAKHA_STRUCTURE)
+    .flatMap(([division, branchNames]) => branchNames.map((branch) => ({ division, branch })))
+    .filter(({ division, branch }) =>
+      (!divisionFilter || division === divisionFilter) &&
+      (!branchFilter || branch === branchFilter)
+    )
+    .map(({ division, branch }) => aggregateOrganization(
+      branch,
+      division,
+      branch,
+      filteredComplaints.filter((complaint) => complaint.shakha === branch)
+    )), [divisionFilter, branchFilter, filteredComplaints, historyComplaints, statusFilter, buckets, historyComplaintWeights, analyticsAssignmentEvents, analyticsResolutionEvents, analyticsStatusHistory, today, ownerFilterActive, selectedOwnerNames]);
+  const officerRows = useMemo(() => summaries.map((summary): AnalyticsRow => ({
+    key: `officer:${summary.officer.username}`,
+    name: summary.officer.name,
+    division: summary.officer.mahashakha || '',
+    branch: summary.officer.shakha || '',
+    officer: summary.officer,
+    assigned: summary.assigned,
+    pending: summary.pending,
+    progress: summary.progress,
+    resolved: summary.resolved,
+    overdue: summary.overdue,
+    weightedActive: summary.weightedActive,
+    assignedInPeriod: summary.assignedInPeriod,
+    resolvedInPeriod: summary.resolvedInPeriod,
+    disposalRate: summary.assigned ? Math.round((summary.resolved / summary.assigned) * 100) : null,
+    averageDays: summary.averageDays,
+    score: summary.score,
+    activeIds: summary.activeIds,
+    overdueIds: summary.timeline.at(-1)?.overdueIds || [],
+    timeline: summary.timeline.map((metric, index) => ({
+      label: buckets[index]?.label || '',
+      activeIds: metric.activeIds,
+      overdueIds: metric.overdueIds,
+      progress: metric.progressIds.length,
+      progressIds: metric.progressIds,
+      assigned: metric.assignedIds.length,
+      assignedIds: metric.assignedIds,
+      resolved: metric.resolvedIds.length,
+      resolvedIds: metric.resolvedIds,
+      exposureIds: metric.exposureIds,
+      score: metric.performanceScore,
+    })),
+  })), [summaries, buckets]);
 
   const currentTotals = useMemo(() => {
     const allAssigned = filteredComplaints.filter((complaint) =>
@@ -627,6 +1172,28 @@ export function OfficerWorkloadView({
         </div>
       </section>
 
+      {user.role === 'admin' ? (
+        <AdminAnalyticsPanel
+          divisions={divisionRows}
+          branches={branchRows}
+          officers={officerRows}
+          periodLabel={periodLabel}
+          complaintWeights={historyComplaintWeights}
+          loading={loading}
+          hasAssignments={filteredAssignments.length > 0}
+          hasStatuses={filteredStatuses.length > 0}
+          onSelectDivision={(division) => {
+            setDivisionFilter(division);
+            setBranchFilter('');
+          }}
+          onSelectBranch={(division, branch) => {
+            setDivisionFilter(division);
+            setBranchFilter(branch);
+          }}
+          onViewOfficer={(officer, complaintIds) => onViewComplaints(officer.username, complaintIds)}
+        />
+      ) : (
+      <>
       {filteredAssignments.length === 0 && (
         <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -825,6 +1392,8 @@ export function OfficerWorkloadView({
             )}
           </section>
         </>
+      )}
+      </>
       )}
     </div>
   );

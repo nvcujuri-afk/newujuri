@@ -1016,6 +1016,7 @@ export default function App() {
           {activeTab === 'officer_workload' && (
             <OfficerWorkloadView
               user={user}
+              loading={loading}
               complaints={complaints}
               users={[...usersList, ...assignmentOfficers]}
               assignmentHistory={complaintAssignmentHistory}

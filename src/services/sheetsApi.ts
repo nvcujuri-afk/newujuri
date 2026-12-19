@@ -27,7 +27,7 @@ import { getCurrentNepaliDate, normalizeDateToBSISO } from '../utils/nepaliCalen
 export const SHEETS_CONFIG = {
   WEB_APP_URL:
     (import.meta.env.VITE_GOOGLE_SHEETS_URL as string | undefined)?.trim() ||
-    'https://script.google.com/macros/s/AKfycbyOcRa1kQTUfbc4APSGg8PKgQTnKl9Ec14dfpTAKBl3AwPLdiDWlQ8w6L5UaAApR1zNDA/exec',
+    'https://script.google.com/macros/s/AKfycbyd9i4JewoMDCEMYfb12C3hRVkGy5bpAXwD7GXgDXFo6xkiP-Q0zmZpqUomnT6P3pfc2w/exec',
   API_KEY: 'nvc2026secretkey',
   TIMEOUT: 45000,
 };

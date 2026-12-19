@@ -1369,12 +1369,13 @@ export function ComplaintsView({
               />
             </div>
             <div>
-              <label className="mb-1 block font-medium">कार्यान्वयन प्राप्त मिति</label>
+              <label className="mb-1 block font-medium">कार्यान्वयनको जानकारी प्राप्त मिति</label>
               <NepaliDatePicker
                 value={editDraft.implementationReceivedDate || ''}
                 onChange={(val) =>
                   setEditDraft((p) => ({ ...p, implementationReceivedDate: val }))
                 }
+                usePortal
               />
             </div>
           </div>

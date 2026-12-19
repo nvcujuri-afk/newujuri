@@ -247,8 +247,9 @@ export function DashboardOverview({
   const currentFiscalYearStart = `${currentMonth >= 4 ? currentYear : currentYear - 1}-04-01`;
   const previousFiscalYear = (currentMonth >= 4 ? currentYear : currentYear - 1) - 1;
   const previousFiscalYearStart = `${previousFiscalYear}-04-01`;
-  const previousFiscalYearEnd = `${previousFiscalYear}-03-${String(
-    DAYS_IN_BS_MONTH[previousFiscalYear]?.[2] || 32
+  const previousFiscalYearEndYear = previousFiscalYear + 1;
+  const previousFiscalYearEnd = `${previousFiscalYearEndYear}-03-${String(
+    DAYS_IN_BS_MONTH[previousFiscalYearEndYear]?.[2] || 32
   ).padStart(2, '0')}`;
   const currentMonthKey = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
 

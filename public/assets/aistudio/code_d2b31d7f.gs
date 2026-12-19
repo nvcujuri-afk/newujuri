@@ -581,7 +581,7 @@ function getSessionUser(token) {
   if (!user || String(user.status || '').toLowerCase() === 'inactive' || user.status === 'निष्क्रिय') return null;
   const storedRole = String(getRecordValue(user, ['role', 'भूमिका']) || 'shakha').trim().toLowerCase();
   const role = storedRole === 'admin_planning' ? 'shakha' : storedRole;
-  if (!['admin', 'mahashakha', 'shakha'].includes(role)) return null;
+  if (!['admin', 'mahashakha', 'shakha', 'officer'].includes(role)) return null;
   const shakha = getRecordValue(user, ['shakha', 'branch', 'शाखा']) ||
     (storedRole === 'admin_planning' ? 'ADMIN_PLANNING' : '');
   const canonicalShakha = canonicalAccessBranch(shakha);

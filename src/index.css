@@ -16,6 +16,117 @@
   font-variant-numeric: tabular-nums;
 }
 
+:root {
+  --nvc-topbar-bg: #1B5698;
+  --nvc-sidebar-bg: #113863;
+  --nvc-nav-active-bg: #F4B400;
+  --nvc-nav-active-text: #113863;
+}
+
+.app-sidebar {
+  background-color: var(--nvc-sidebar-bg);
+  color: #FFFFFF;
+}
+
+.app-sidebar-divider {
+  border-color: rgb(255 255 255 / 20%);
+}
+
+.app-sidebar-brand {
+  color: #FFFFFF;
+}
+
+.app-sidebar-muted,
+.app-sidebar-badge {
+  color: #FFFFFF;
+}
+
+.app-sidebar-control,
+.app-sidebar-nav-item,
+.app-sidebar-logout {
+  color: #FFFFFF;
+}
+
+.app-sidebar-control:hover,
+.app-sidebar-nav-item:not(.app-sidebar-nav-item-active):hover,
+.app-sidebar-logout:hover {
+  background-color: rgb(255 255 255 / 10%);
+}
+
+.app-sidebar-profile {
+  border: 1px solid rgb(255 255 255 / 18%);
+}
+
+.app-sidebar-nav-item-active {
+  background-color: var(--nvc-nav-active-bg);
+  color: var(--nvc-nav-active-text);
+  font-weight: 600;
+}
+
+.app-sidebar-nav-item-active .app-sidebar-badge {
+  color: var(--nvc-nav-active-text);
+}
+
+.app-sidebar-nav-item:focus-visible,
+.app-sidebar-control:focus-visible,
+.app-sidebar-logout:focus-visible {
+  outline: 2px solid #FFFFFF;
+  outline-offset: 2px;
+}
+
+.app-sidebar-nav-item-active:focus-visible {
+  outline-color: var(--nvc-nav-active-bg);
+}
+
+.app-sidebar-profile-icon {
+  color: #FFFFFF;
+}
+
+.app-topbar {
+  background-color: var(--nvc-topbar-bg);
+  border-color: rgb(255 255 255 / 22%);
+  color: #FFFFFF;
+}
+
+.app-topbar-muted {
+  color: #FFFFFF;
+}
+
+.app-topbar-control,
+.app-topbar-select {
+  border-color: rgb(255 255 255 / 35%);
+  background-color: rgb(255 255 255 / 8%);
+  color: #FFFFFF;
+}
+
+.app-topbar-control:hover {
+  background-color: rgb(255 255 255 / 18%);
+}
+
+.app-topbar-control:focus-visible,
+.app-topbar-select:focus-visible {
+  outline: 2px solid #FFFFFF;
+  outline-offset: 2px;
+}
+
+.app-topbar-control:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.app-topbar-select option {
+  background-color: #FFFFFF;
+  color: var(--nvc-sidebar-bg);
+}
+
+.app-topbar-dropdown {
+  color: #0F172A;
+}
+
+.dark .app-topbar-dropdown {
+  color: #F1F5F9;
+}
+
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

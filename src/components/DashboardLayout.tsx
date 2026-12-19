@@ -135,9 +135,7 @@ export function DashboardLayout({
       label: 'मुख्य कार्यक्षेत्र',
       items: [
         { id: 'dashboard', label: 'ड्यासबोर्ड', icon: LayoutDashboard },
-        ...(user.role !== 'admin'
-          ? [{ id: 'officer_workload' as NavTabId, label: 'अधिकृत कार्यभार', icon: BarChart3 }]
-          : []),
+        { id: 'officer_workload', label: 'अधिकृत कार्यभार', icon: BarChart3 },
         { id: 'complaints', label: 'उजुरी सूची', icon: ListChecks, badge: counts.complaints },
         { id: 'new_complaint', label: 'नयाँ उजुरी दर्ता', icon: FilePlus2 },
       ],
@@ -221,10 +219,10 @@ export function DashboardLayout({
       />
       {!isSidebarCollapsed && (
         <div className="min-w-0 flex-1">
-          <p className="truncate text-xs font-bold text-slate-900 dark:text-white">
+          <p className="app-sidebar-brand truncate text-xs font-bold">
             राष्ट्रिय सतर्कता केन्द्र
           </p>
-          <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="app-sidebar-brand truncate text-[11px]">
             उजुरी व्यवस्थापन प्रणाली
           </p>
         </div>
@@ -233,9 +231,9 @@ export function DashboardLayout({
   );
 
   const sidebarContent = (
-    <div className="flex h-full flex-col bg-white dark:bg-slate-900">
+    <div className="app-sidebar flex h-full flex-col">
       <div
-        className={`flex items-center border-b border-slate-200 py-3.5 dark:border-slate-800 ${
+        className={`app-sidebar-divider flex items-center border-b py-3.5 ${
           isSidebarCollapsed ? 'justify-center gap-1 px-1' : 'gap-2.5 px-4'
         }`}
       >
@@ -245,7 +243,7 @@ export function DashboardLayout({
           <button
             type="button"
             onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-            className={`flex min-w-0 flex-1 items-center rounded-md py-1 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800 ${
+            className={`app-sidebar-control flex min-w-0 flex-1 items-center rounded-md py-1 text-left transition ${
               isSidebarCollapsed ? 'justify-center' : 'gap-2.5'
             }`}
             aria-label={isSidebarCollapsed ? 'साइडबार खोल्नुहोस्' : 'साइडबार बन्द गर्नुहोस्'}
@@ -259,7 +257,7 @@ export function DashboardLayout({
           <button
             type="button"
             onClick={() => setMobileMenuOpen(false)}
-            className="rounded p-1 text-slate-500 lg:hidden"
+            className="app-sidebar-control rounded p-1 lg:hidden"
             aria-label="मेनु बन्द गर्नुहोस्"
           >
             <X className="h-5 w-5" />
@@ -275,7 +273,7 @@ export function DashboardLayout({
         {navGroups.map((group) => (
           <div key={group.label}>
             {!isSidebarCollapsed && (
-              <p className="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              <p className="app-sidebar-muted mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider">
                 {group.label}
               </p>
             )}
@@ -293,12 +291,12 @@ export function DashboardLayout({
                       onSelectTab(item.id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`flex w-full items-center rounded-lg py-2 text-left text-xs font-medium transition ${
+                    className={`app-sidebar-nav-item flex w-full items-center rounded-lg py-2 text-left text-xs transition ${
                       isSidebarCollapsed ? 'justify-center px-2' : 'justify-between px-2.5'
                     } ${
                       active
-                        ? 'bg-blue-700 text-white'
-                        : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                        ? 'app-sidebar-nav-item-active'
+                        : 'font-medium'
                     }`}
                   >
                     <span
@@ -311,9 +309,7 @@ export function DashboardLayout({
                     </span>
                     {!isSidebarCollapsed && typeof item.badge === 'number' && item.badge > 0 && (
                       <span
-                        className={`ml-2 shrink-0 text-[11px] tabular-nums ${
-                          active ? 'text-blue-100' : 'text-slate-400 dark:text-slate-500'
-                        }`}
+                        className="app-sidebar-badge ml-2 shrink-0 text-[11px] tabular-nums"
                       >
                         {latinToDevanagari(item.badge)}
                       </span>
@@ -327,24 +323,24 @@ export function DashboardLayout({
       </nav>
 
       <div
-        className={`border-t border-slate-200 dark:border-slate-800 ${
+        className={`app-sidebar-divider border-t ${
           isSidebarCollapsed ? 'p-2' : 'p-3'
         }`}
       >
         <div
-          className={`rounded-lg bg-slate-50 dark:bg-slate-950/60 ${
+          className={`app-sidebar-profile rounded-lg ${
             isSidebarCollapsed ? 'flex justify-center p-2' : 'px-3 py-2.5'
           }`}
           title={isSidebarCollapsed ? `${user.name} · ${roleSubtitle}` : undefined}
         >
           <div className="flex items-center gap-2">
-            <Shield className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-400" />
+            <Shield className="app-sidebar-profile-icon h-4 w-4 shrink-0" />
             {!isSidebarCollapsed && (
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                <p className="truncate text-xs font-semibold">
                   {user.name}
                 </p>
-                <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="truncate text-[11px]">
                   {roleSubtitle}
                 </p>
               </div>
@@ -356,7 +352,7 @@ export function DashboardLayout({
           onClick={onLogout}
           title={isSidebarCollapsed ? 'लगआउट गर्नुहोस्' : undefined}
           aria-label="लगआउट गर्नुहोस्"
-          className={`mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 py-2 text-xs font-medium text-slate-700 hover:bg-red-50 hover:text-red-700 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-red-950/40 dark:hover:text-red-300 ${
+          className={`app-sidebar-logout mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-white/30 py-2 text-xs font-medium transition ${
             isSidebarCollapsed ? 'px-2' : ''
           }`}
         >
@@ -371,7 +367,7 @@ export function DashboardLayout({
     <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Desktop Sidebar */}
       <aside
-        className={`no-print hidden shrink-0 border-r border-slate-200 transition-[width] duration-200 lg:block dark:border-slate-800 ${
+        className={`app-sidebar app-sidebar-divider no-print hidden shrink-0 border-r transition-[width] duration-200 lg:block ${
           sidebarCollapsed ? 'w-[4.25rem]' : 'w-52'
         }`}
       >
@@ -381,7 +377,7 @@ export function DashboardLayout({
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="no-print fixed inset-0 z-50 flex lg:hidden">
-          <div className="w-64 border-r border-slate-200 dark:border-slate-800">{sidebarContent}</div>
+          <div className="app-sidebar app-sidebar-divider w-64 border-r">{sidebarContent}</div>
           <div
             className="flex-1 bg-slate-950/50"
             onClick={() => setMobileMenuOpen(false)}
@@ -392,20 +388,20 @@ export function DashboardLayout({
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Bar (Top Bar Contract) */}
-        <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6 dark:border-slate-800 dark:bg-slate-900/95">
+        <header className="app-topbar no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b px-4 backdrop-blur sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden dark:text-slate-300 dark:hover:bg-slate-800"
+              className="app-topbar-control rounded-lg p-1.5 lg:hidden"
               aria-label="मेनु खोल्नुहोस्"
             >
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex min-w-0 items-center gap-1.5 text-sm">
-              <span className="hidden text-slate-400 sm:inline">राष्ट्रिय सतर्कता केन्द्र</span>
-              <span className="hidden text-slate-300 sm:inline">/</span>
-              <h1 className="truncate font-semibold text-slate-900 dark:text-white">
+              <span className="app-topbar-muted hidden sm:inline">राष्ट्रिय सतर्कता केन्द्र</span>
+              <span className="app-topbar-muted hidden sm:inline">/</span>
+              <h1 className="truncate font-semibold">
                 {TAB_TITLES[activeTab]}
               </h1>
             </div>
@@ -416,7 +412,7 @@ export function DashboardLayout({
               type="button"
               onClick={onTestSheets}
               disabled={refreshing}
-              className="hidden items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-60 lg:flex dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300"
+              className="app-topbar-control hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition lg:flex"
               title="Google Sheets जडान परीक्षण गर्नुहोस्"
             >
               <FileSpreadsheet className="h-3.5 w-3.5" />
@@ -427,7 +423,7 @@ export function DashboardLayout({
               type="button"
               onClick={onSync}
               disabled={refreshing}
-              className="hidden items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-60 md:flex dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300"
+              className="app-topbar-control hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition md:flex"
               title="डाटा सिंक गर्नुहोस्"
             >
               <Cloud className="h-3.5 w-3.5" />
@@ -436,11 +432,11 @@ export function DashboardLayout({
 
             {/* Fiscal Year Filter */}
             <div className="hidden items-center gap-1.5 sm:flex">
-              <BarChart3 className="h-3.5 w-3.5 text-slate-400" />
+              <BarChart3 className="app-topbar-muted h-3.5 w-3.5" />
               <select
                 value={fiscalYear}
                 onChange={(e) => onChangeFiscalYear(e.target.value as FiscalYearFilter)}
-                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                className="app-topbar-select rounded-lg border px-2.5 py-1.5 text-xs font-medium"
                 aria-label="आर्थिक वर्ष छान्नुहोस्"
               >
                 <option value="all">सबै आ.व.</option>
@@ -453,7 +449,7 @@ export function DashboardLayout({
               type="button"
               onClick={onRefresh}
               disabled={refreshing}
-              className="flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 whitespace-nowrap shrink-0 disabled:opacity-60 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300"
+              className="app-topbar-control flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-medium transition"
               title="डाटा रिफ्रेस गर्नुहोस्"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
@@ -465,7 +461,7 @@ export function DashboardLayout({
               <button
                 type="button"
                 onClick={toggleNotifications}
-                className="relative rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="app-topbar-control relative rounded-lg border p-1.5 transition"
                 aria-label="सूचनाहरू"
               >
                 <Bell className="h-4 w-4" />
@@ -477,7 +473,7 @@ export function DashboardLayout({
               </button>
 
               {notifOpen && (
-                <div className="absolute right-0 top-full z-40 mt-2 w-80 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                <div className="app-topbar-dropdown absolute right-0 top-full z-40 mt-2 w-80 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2 dark:border-slate-800">
                     <span className="text-xs font-semibold">सूचना सन्देशहरू</span>
                     <button
@@ -490,7 +486,7 @@ export function DashboardLayout({
                   </div>
                   <div className="mt-2 max-h-64 space-y-2 overflow-y-auto">
                     {notifications.length === 0 ? (
-                      <p className="py-4 text-center text-xs text-slate-500">नयाँ सूचना छैन।</p>
+                      <p className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">नयाँ सूचना छैन।</p>
                     ) : (
                       notifications.map((n) => (
                         <div
@@ -512,7 +508,7 @@ export function DashboardLayout({
             <button
               type="button"
               onClick={onToggleTheme}
-              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="app-topbar-control rounded-lg border p-1.5 transition"
               aria-label="थिम बदल्नुहोस्"
             >
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}

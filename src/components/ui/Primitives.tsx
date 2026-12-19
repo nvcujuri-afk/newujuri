@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import {
   getCurrentNepaliDate,
@@ -180,15 +181,19 @@ export function NepaliDatePicker({
   placeholder = 'YYYY-MM-DD (वि.सं.)',
   id,
   required,
+  usePortal = false,
 }: {
   value: string;
   onChange: (bsIso: string) => void;
   placeholder?: string;
   id?: string;
   required?: boolean;
+  usePortal?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const popupRef = useRef<HTMLDivElement | null>(null);
+  const [popupPosition, setPopupPosition] = useState<{ top: number; left: number } | null>(null);
   const todayBs = getCurrentNepaliDate();
   const normalized = normalizeDateToBSISO(value);
   const initialParts = (normalized || todayBs).split('-').map(Number);
@@ -209,13 +214,52 @@ export function NepaliDatePicker({
   useEffect(() => {
     if (!open) return;
     const onDocClick = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(target) &&
+        !popupRef.current?.contains(target)
+      ) {
         setOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
   }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open || !usePortal) return;
+    const updatePosition = () => {
+      const anchor = containerRef.current?.getBoundingClientRect();
+      const popup = popupRef.current?.getBoundingClientRect();
+      if (!anchor || !popup) return;
+
+      const gutter = 8;
+      const gap = 6;
+      const maxLeft = Math.max(gutter, window.innerWidth - popup.width - gutter);
+      const left = Math.min(Math.max(gutter, anchor.left), maxLeft);
+      const spaceBelow = window.innerHeight - anchor.bottom - gutter;
+      const spaceAbove = anchor.top - gutter;
+      const placeBelow = spaceBelow >= popup.height || spaceBelow >= spaceAbove;
+      const preferredTop = placeBelow
+        ? anchor.bottom + gap
+        : anchor.top - popup.height - gap;
+      const maxTop = Math.max(gutter, window.innerHeight - popup.height - gutter);
+
+      setPopupPosition({
+        top: Math.min(Math.max(gutter, preferredTop), maxTop),
+        left,
+      });
+    };
+
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+    };
+  }, [open, usePortal, viewMonth, viewYear]);
 
   const weeks = getMonthCalendarMatrix(viewYear, viewMonth);
 
@@ -236,6 +280,127 @@ export function NepaliDatePicker({
       setViewMonth((m) => m + 1);
     }
   };
+
+  const calendarPopup = (
+    <div
+      ref={popupRef}
+      className={`rounded-xl border border-slate-200 bg-white p-3 shadow-lg dark:border-slate-700 dark:bg-slate-900 ${
+        usePortal ? 'fixed z-[110] w-72' : 'absolute left-0 top-full z-50 mt-1.5 w-72'
+      }`}
+      style={
+        usePortal
+          ? {
+              top: popupPosition?.top ?? 0,
+              left: popupPosition?.left ?? 0,
+              width: 'min(18rem, calc(100vw - 1rem))',
+              maxHeight: 'calc(100vh - 1rem)',
+              overflowY: 'auto',
+              visibility: popupPosition ? 'visible' : 'hidden',
+            }
+          : undefined
+      }
+    >
+      <div className="mb-2 flex items-center justify-between gap-1">
+        <button
+          type="button"
+          onClick={handlePrevMonth}
+          className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+        <div className="flex items-center gap-1.5 text-xs font-semibold">
+          <select
+            value={viewYear}
+            onChange={(e) => setViewYear(Number(e.target.value))}
+            className="rounded border border-slate-200 bg-transparent px-1.5 py-0.5 dark:border-slate-700"
+          >
+            {Array.from({ length: 11 }, (_, i) => 2080 + i).map((yr) => (
+              <option key={yr} value={yr} className="dark:bg-slate-900">
+                {latinToDevanagari(yr)}
+              </option>
+            ))}
+          </select>
+          <select
+            value={viewMonth}
+            onChange={(e) => setViewMonth(Number(e.target.value))}
+            className="rounded border border-slate-200 bg-transparent px-1.5 py-0.5 dark:border-slate-700"
+          >
+            {NEPALI_MONTHS.map((mName, idx) => (
+              <option key={mName} value={idx + 1} className="dark:bg-slate-900">
+                {mName}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button
+          type="button"
+          onClick={handleNextMonth}
+          className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+        >
+          <ChevronRight className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-slate-500 dark:text-slate-400">
+        {NEPALI_WEEKDAYS.map((wd) => (
+          <div key={wd} className="py-1">
+            {wd}
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-1 grid grid-cols-7 gap-1">
+        {weeks.flat().map((day, i) => {
+          if (!day) return <div key={i} />;
+          const iso = `${viewYear}-${String(viewMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+          const isSelected = normalized === iso;
+          const isToday = todayBs === iso;
+          return (
+            <button
+              key={iso}
+              type="button"
+              onClick={() => {
+                onChange(iso);
+                setOpen(false);
+              }}
+              className={`rounded py-1.5 text-xs tabular-nums transition ${
+                isSelected
+                  ? 'bg-blue-700 font-semibold text-white'
+                  : isToday
+                    ? 'border border-blue-600 font-semibold text-blue-700 dark:text-blue-300'
+                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              {latinToDevanagari(day)}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-2 dark:border-slate-800">
+        <button
+          type="button"
+          onClick={() => {
+            onChange(todayBs);
+            setOpen(false);
+          }}
+          className="text-xs font-medium text-blue-700 hover:underline dark:text-blue-400"
+        >
+          आज ({latinToDevanagari(todayBs)})
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onChange('');
+            setOpen(false);
+          }}
+          className="text-xs text-slate-500 hover:text-slate-800 dark:text-slate-400"
+        >
+          खाली गर्नुहोस्
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     <div ref={containerRef} className="relative">
@@ -259,109 +424,10 @@ export function NepaliDatePicker({
         </button>
       </div>
 
-      {open && (
-        <div className="absolute left-0 top-full z-50 mt-1.5 w-72 rounded-xl border border-slate-200 bg-white p-3 shadow-lg dark:border-slate-700 dark:bg-slate-900">
-          <div className="mb-2 flex items-center justify-between gap-1">
-            <button
-              type="button"
-              onClick={handlePrevMonth}
-              className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <div className="flex items-center gap-1.5 text-xs font-semibold">
-              <select
-                value={viewYear}
-                onChange={(e) => setViewYear(Number(e.target.value))}
-                className="rounded border border-slate-200 bg-transparent px-1.5 py-0.5 dark:border-slate-700"
-              >
-                {Array.from({ length: 11 }, (_, i) => 2080 + i).map((yr) => (
-                  <option key={yr} value={yr} className="dark:bg-slate-900">
-                    {latinToDevanagari(yr)}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={viewMonth}
-                onChange={(e) => setViewMonth(Number(e.target.value))}
-                className="rounded border border-slate-200 bg-transparent px-1.5 py-0.5 dark:border-slate-700"
-              >
-                {NEPALI_MONTHS.map((mName, idx) => (
-                  <option key={mName} value={idx + 1} className="dark:bg-slate-900">
-                    {mName}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <button
-              type="button"
-              onClick={handleNextMonth}
-              className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            {NEPALI_WEEKDAYS.map((wd) => (
-              <div key={wd} className="py-1">
-                {wd}
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-1 grid grid-cols-7 gap-1">
-            {weeks.flat().map((day, i) => {
-              if (!day) return <div key={i} />;
-              const iso = `${viewYear}-${String(viewMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-              const isSelected = normalized === iso;
-              const isToday = todayBs === iso;
-              return (
-                <button
-                  key={iso}
-                  type="button"
-                  onClick={() => {
-                    onChange(iso);
-                    setOpen(false);
-                  }}
-                  className={`rounded py-1.5 text-xs tabular-nums transition ${
-                    isSelected
-                      ? 'bg-blue-700 font-semibold text-white'
-                      : isToday
-                        ? 'border border-blue-600 font-semibold text-blue-700 dark:text-blue-300'
-                        : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {latinToDevanagari(day)}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-2 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => {
-                onChange(todayBs);
-                setOpen(false);
-              }}
-              className="text-xs font-medium text-blue-700 hover:underline dark:text-blue-400"
-            >
-              आज ({latinToDevanagari(todayBs)})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onChange('');
-                setOpen(false);
-              }}
-              className="text-xs text-slate-500 hover:text-slate-800 dark:text-slate-400"
-            >
-              खाली गर्नुहोस्
-            </button>
-          </div>
-        </div>
-      )}
+      {open &&
+        (usePortal && typeof document !== 'undefined'
+          ? createPortal(calendarPopup, document.body)
+          : calendarPopup)}
     </div>
   );
 }
