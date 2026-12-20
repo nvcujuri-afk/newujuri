@@ -169,8 +169,19 @@ export function normalizeDateToBSISO(raw: string | undefined | null): string {
   let str = devanagariToLatin(String(raw)).trim();
   if (!str) return '';
 
-  // Handle UTC ISO string (convert to Nepal time first)
-  if (str.includes('T') && str.includes('Z')) {
+  // Handle timestamps with an explicit timezone (convert to Nepal time first).
+  if (str.includes('T') && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(str)) {
+    const dt = new Date(str);
+    if (!Number.isNaN(dt.getTime())) {
+      const nepal = new Date(dt.getTime() + 20700000);
+      const adStr = `${nepal.getUTCFullYear()}-${String(nepal.getUTCMonth() + 1).padStart(2, '0')}-${String(
+        nepal.getUTCDate()
+      ).padStart(2, '0')}`;
+      return convertADtoBS(adStr);
+    }
+  }
+
+  if (/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\s+[A-Z][a-z]{2}\s/.test(str)) {
     const dt = new Date(str);
     if (!Number.isNaN(dt.getTime())) {
       const nepal = new Date(dt.getTime() + 20700000);

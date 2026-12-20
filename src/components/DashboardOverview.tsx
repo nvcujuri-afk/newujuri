@@ -445,7 +445,7 @@ export function DashboardOverview({
         : '';
   const adminStatCards = [
     {
-      label: 'कुल कार्यालय अनुगमन',
+      label: 'कुल समय/पोशाक अनुगमन',
       value: adminStats.totalMonitoring,
       hint: 'दर्ता भएका सबै अनुगमन',
       icon: Building2,

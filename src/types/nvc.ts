@@ -156,12 +156,22 @@ export interface MonitoringEmployeeEntry {
   name: string;
   post: string;
   symbol: string;
+  remarks?: string;
 }
 
 export interface EmployeeMonitoringRecord {
   id: string;
   date: string;
+  monitoringTime?: string;
   officeName: string;
+  officePhone?: string;
+  approvedPositions?: number | string;
+  workingStaff?: number | string;
+  vacantPositions?: number | string;
+  inspectionTeamLeaderName?: string;
+  inspectionTeamLeaderPost?: string;
+  officeOfficialName?: string;
+  officeOfficialPost?: string;
   province?: string;
   district?: string;
   localLevel?: string;
@@ -169,9 +179,11 @@ export interface EmployeeMonitoringRecord {
   mahashakha?: string;
   uniformViolationCount: number;
   timeViolationCount: number;
+  previousAbsenceViolationCount?: number;
   notFoundViolationCount: number;
   uniformEmployees: MonitoringEmployeeEntry[];
   timeEmployees: MonitoringEmployeeEntry[];
+  previousAbsenceEmployees?: MonitoringEmployeeEntry[];
   notFoundEmployees: MonitoringEmployeeEntry[];
   instructionDate?: string;
   remarks?: string;
@@ -191,6 +203,89 @@ export interface CitizenCharter {
   mahashakha?: string;
   created_by?: string;
   created_at?: string;
+}
+
+export interface CitizenCharterMonitoringRecord {
+  timestamp: string;
+  m_date: string;
+  m_pradesh: string;
+  m_jilla: string;
+  m_sthaaniya: string;
+  m_office: string;
+  m_main_services: string;
+  m_q1: string;
+  m_q2: string;
+  m_q3: string;
+  m_q4: string;
+  m_q5: string;
+  m_q6: string;
+  m_q7: string;
+  m_q8: string;
+  m_q9: string;
+  m_q10: string;
+  m_q11: string;
+  m_q12: string;
+  f_1: string;
+  f_2: string;
+  f_3: string;
+  f_4: string;
+  f_5: string;
+  f_6: string;
+  f_7: string;
+  f_8: string;
+  f_9: string;
+  f_10: string;
+  m_problems: string;
+  m_measures: string;
+  d_total: string;
+  d_working: string;
+  d_vacant: string;
+  d_pending: string;
+  d_excess: string;
+  m_comment: string;
+  monitor_name: string;
+  monitor_rank: string;
+}
+
+export interface SurveyRecord {
+  timestamp: string;
+  survey_date: string;
+  pradesh: string;
+  jilla: string;
+  sthaaniya_taha: string;
+  gender: string;
+  karyalay_1: string;
+  karyalay_2: string;
+  karyalay_3: string;
+  mukhya_karyalay: string;
+  janakari_chha: string;
+  samay_janakari: string;
+  kaam_bhayeko: string;
+  karan_kagajat: string;
+  karan_karmachari: string;
+  karan_na: string;
+  karan_ghus: string;
+  sahayog_parera: string;
+  helper_type: string;
+  ghus_parera: string;
+  ghus_diye_kaslai: string;
+  main_satisfaction: string;
+  santushti_positive: string;
+  santushti_negative: string;
+  satisfaction_flag: string;
+  sujhaw: string;
+  ramro_karyalay: string;
+  weak_karyalay: string;
+  suchana_hak: string;
+  ujuri_gareko: string;
+  sunuwai_sahabhagi: string;
+  bikas_janakari: string;
+  bikas_sahabhagi: string;
+  gunastar: string;
+  suchana_pati: string;
+  yojana_santushti: string;
+  asantushti_karan_yojana: string;
+  asantushti_karan_other: string;
 }
 
 export interface Investigation {
@@ -308,6 +403,7 @@ export type NavTabId =
   | 'technical_examiners'
   | 'employee_monitoring'
   | 'citizen_charter'
+  | 'service_survey'
   | 'investigations'
   | 'sample_testing'
   | 'hotspot_map'

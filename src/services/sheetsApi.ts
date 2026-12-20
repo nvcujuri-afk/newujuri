@@ -8,7 +8,7 @@ import {
 } from '../data/nepalData';
 import type {
   CalendarEvent,
-  CitizenCharter,
+  CitizenCharterMonitoringRecord,
   Complaint,
   ComplaintStatus,
   EmployeeMonitoringRecord,
@@ -19,15 +19,21 @@ import type {
   NotificationItem,
   OnlineComplaint,
   Project,
+  SurveyRecord,
   TechnicalExaminer,
   User,
 } from '../types/nvc';
+import { createEmptySurvey, SURVEY_HEADERS } from '../data/survey';
 import { getCurrentNepaliDate, normalizeDateToBSISO } from '../utils/nepaliCalendar';
+import {
+  normalizeEmployeeMonitoringDate,
+  normalizeEmployeeMonitoringTime,
+} from '../utils/employeeMonitoringDate';
 
 export const SHEETS_CONFIG = {
   WEB_APP_URL:
     (import.meta.env.VITE_GOOGLE_SHEETS_URL as string | undefined)?.trim() ||
-    'https://script.google.com/macros/s/AKfycbyd9i4JewoMDCEMYfb12C3hRVkGy5bpAXwD7GXgDXFo6xkiP-Q0zmZpqUomnT6P3pfc2w/exec',
+    'https://script.google.com/macros/s/AKfycbyLxt2-VvXywVEZn1IPhwYEF1Noek0FtxtYPs7jFhV04v1syZzfkERwvtFieZyJe784Kw/exec',
   API_KEY: 'nvc2026secretkey',
   TIMEOUT: 45000,
 };
@@ -353,6 +359,7 @@ function parseEmployeesField(raw: unknown): MonitoringEmployeeEntry[] {
       name: String((item as Record<string, unknown>)?.name || (item as Record<string, unknown>)?.Name || ''),
       post: String((item as Record<string, unknown>)?.post || (item as Record<string, unknown>)?.Post || ''),
       symbol: String((item as Record<string, unknown>)?.symbol || (item as Record<string, unknown>)?.Symbol || ''),
+      remarks: String((item as Record<string, unknown>)?.remarks || (item as Record<string, unknown>)?.Remarks || ''),
     }));
   }
   if (typeof raw === 'string' && raw.trim().startsWith('[')) {
@@ -366,6 +373,14 @@ function parseEmployeesField(raw: unknown): MonitoringEmployeeEntry[] {
   return [];
 }
 
+function getRawField(raw: Record<string, unknown>, ...keys: string[]): unknown {
+  for (const key of keys) {
+    const value = raw[key];
+    if (value !== undefined && value !== null && String(value).trim() !== '') return value;
+  }
+  return '';
+}
+
 export function formatEmployeeMonitoringFromSheet(raw: Record<string, unknown>): EmployeeMonitoringRecord | null {
   const get = makeAccessor(raw);
   const id = get('ID', 'id');
@@ -374,12 +389,26 @@ export function formatEmployeeMonitoringFromSheet(raw: Record<string, unknown>):
 
   const uniformEmployees = parseEmployeesField(raw.uniformEmployees ?? raw['पोशाक_कर्मचारीहरु']);
   const timeEmployees = parseEmployeesField(raw.timeEmployees ?? raw['समय_कर्मचारीहरु']);
+  const previousAbsenceEmployees = parseEmployeesField(
+    raw.previousAbsenceEmployees ?? raw['अघिल्लो_मिति_अनुपस्थित_कर्मचारीहरु']
+  );
   const notFoundEmployees = parseEmployeesField(raw.notFoundEmployees ?? raw['कार्यकक्षमा_नभेटिएका_कर्मचारीहरु']);
 
   return {
     id: id || `EMP-${Date.now()}`,
-    date: normalizeDateToBSISO(get('date', 'मिति')),
+    date: normalizeEmployeeMonitoringDate(getRawField(raw, 'date', 'मिति')),
+    monitoringTime: normalizeEmployeeMonitoringTime(
+      getRawField(raw, 'monitoringTime', 'अनुगमन_समय')
+    ),
     officeName,
+    officePhone: get('officePhone', 'कार्यालय_फोन'),
+    approvedPositions: get('approvedPositions', 'कुल_दरबन्दी'),
+    workingStaff: get('workingStaff', 'हाल_कार्यरत'),
+    vacantPositions: get('vacantPositions', 'रिक्त'),
+    inspectionTeamLeaderName: get('inspectionTeamLeaderName', 'अनुगमन_टोली_प्रमुख'),
+    inspectionTeamLeaderPost: get('inspectionTeamLeaderPost', 'टोली_प्रमुख_पद'),
+    officeOfficialName: get('officeOfficialName', 'कार्यालय_अधिकृत'),
+    officeOfficialPost: get('officeOfficialPost', 'अधिकृत_पद'),
     province: normalizeProvinceName(get('province', 'प्रदेश')),
     district: normalizeDistrictName(get('district', 'जिल्ला')) || get('district'),
     localLevel: get('localLevel', 'स्थानीय_तह'),
@@ -387,9 +416,13 @@ export function formatEmployeeMonitoringFromSheet(raw: Record<string, unknown>):
     mahashakha: canonicalMahashakha(get('mahashakha', 'महाशाखा')),
     uniformViolationCount: Number(get('uniformViolationCount', 'पोशाक_गणना')) || uniformEmployees.length,
     timeViolationCount: Number(get('timeViolationCount', 'समय_गणना')) || timeEmployees.length,
+    previousAbsenceViolationCount:
+      Number(get('previousAbsenceViolationCount', 'अघिल्लो_मिति_अनुपस्थित_गणना')) ||
+      previousAbsenceEmployees.length,
     notFoundViolationCount: Number(get('notFoundViolationCount', 'कार्यकक्षमा_नभेटिएका_गणना')) || notFoundEmployees.length,
     uniformEmployees,
     timeEmployees,
+    previousAbsenceEmployees,
     notFoundEmployees,
     instructionDate: normalizeDateToBSISO(get('instructionDate', 'निर्देशन_मिति')),
     remarks: get('remarks', 'कैफियत'),
@@ -398,22 +431,73 @@ export function formatEmployeeMonitoringFromSheet(raw: Record<string, unknown>):
   };
 }
 
-export function formatCitizenCharterFromSheet(raw: Record<string, unknown>): CitizenCharter | null {
+export function formatCitizenCharterFromSheet(
+  raw: Record<string, unknown>
+): CitizenCharterMonitoringRecord | null {
   const get = makeAccessor(raw);
-  const id = get('charter_id', 'id');
-  const org = get('organization', 'कार्यालय');
-  if (!id && !org) return null;
+  const mDate = normalizeDateToBSISO(get('m_date', 'monitoring_date', 'मिति'));
+  const office = get('m_office', 'organization', 'कार्यालय');
+  const legacyId = get('charter_id', 'id');
+  const timestamp = get('timestamp', 'created_at') || legacyId || (office ? `legacy:${mDate}:${office}` : '');
+  if (!timestamp && !office) return null;
   return {
-    id: id || `CC-${Date.now()}`,
-    monitoring_date: normalizeDateToBSISO(get('monitoring_date', 'मिति')),
-    organization: org,
-    findings: get('findings', 'अवस्था'),
-    instructions: get('instructions', 'निर्देशन'),
-    instruction_date: normalizeDateToBSISO(get('instruction_date')),
-    remarks: get('remarks', 'कैफियत'),
-    created_by: get('created_by'),
-    created_at: get('created_at'),
+    timestamp,
+    m_date: mDate,
+    m_pradesh: get('m_pradesh', 'province', 'प्रदेश'),
+    m_jilla: get('m_jilla', 'district', 'जिल्ला'),
+    m_sthaaniya: get('m_sthaaniya', 'localLevel', 'स्थानीय तह'),
+    m_office: office,
+    m_main_services: get('m_main_services'),
+    m_q1: get('m_q1'),
+    m_q2: get('m_q2'),
+    m_q3: get('m_q3'),
+    m_q4: get('m_q4'),
+    m_q5: get('m_q5'),
+    m_q6: get('m_q6'),
+    m_q7: get('m_q7'),
+    m_q8: get('m_q8'),
+    m_q9: get('m_q9'),
+    m_q10: get('m_q10'),
+    m_q11: get('m_q11'),
+    m_q12: get('m_q12'),
+    f_1: get('f_1'),
+    f_2: get('f_2'),
+    f_3: get('f_3'),
+    f_4: get('f_4'),
+    f_5: get('f_5'),
+    f_6: get('f_6'),
+    f_7: get('f_7'),
+    f_8: get('f_8'),
+    f_9: get('f_9'),
+    f_10: get('f_10'),
+    m_problems: get('m_problems', 'findings'),
+    m_measures: get('m_measures', 'instructions'),
+    d_total: get('d_total'),
+    d_working: get('d_working'),
+    d_vacant: get('d_vacant'),
+    d_pending: get('d_pending'),
+    d_excess: get('d_excess'),
+    m_comment: get('m_comment', 'remarks'),
+    monitor_name: get('monitor_name'),
+    monitor_rank: get('monitor_rank'),
   };
+}
+
+export function formatSurveyFromSheet(raw: Record<string, unknown>): SurveyRecord | null {
+  const get = makeAccessor(raw);
+  const timestamp = get('timestamp');
+  if (!timestamp) return null;
+  const surveyDate = get('survey_date');
+  const record = createEmptySurvey(timestamp);
+  for (const column of SURVEY_HEADERS) {
+    record[column] =
+      column === 'timestamp'
+        ? timestamp
+        : column === 'survey_date'
+          ? normalizeDateToBSISO(surveyDate) || surveyDate
+          : get(column);
+  }
+  return record;
 }
 
 export function formatInvestigationFromSheet(raw: Record<string, unknown>): Investigation | null {

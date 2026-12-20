@@ -163,7 +163,7 @@ export function PortalEntry({
                 एकीकृत उजुरी, प्राविधिक परीक्षण तथा अनुगमन ड्यासबोर्ड
               </h2>
               <p className="mt-2 max-w-xl text-xs leading-relaxed text-slate-200 sm:text-sm">
-                उजुरी, हेल्लो सरकार/हटलाइन, प्राविधिक परीक्षण, प्रयोगशाला परीक्षण, छानविन अन्वेषण र कार्यालय अनुगमन
+                उजुरी, हेल्लो सरकार/हटलाइन, प्राविधिक परीक्षण, प्रयोगशाला परीक्षण, छानविन अन्वेषण र समय/पोशाक अनुगमन
               </p>
             </div>
           </div>
@@ -243,7 +243,7 @@ export function PortalEntry({
             <div className="mt-5 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 sm:grid-cols-4 dark:bg-slate-800">
               {(
                 [
-                  { id: 'admin', label: 'प्रशासक' },
+                  { id: 'admin', label: 'एडमिन' },
                   { id: 'mahashakha', label: 'महाशाखा' },
                   { id: 'shakha', label: 'शाखा' },
                   { id: 'officer', label: 'अधिकृत' },

@@ -11,9 +11,9 @@ import {
   parentMahashakhaForShakha,
 } from '../data/nepalData';
 import {
+  DAYS_IN_BS_MONTH,
   convertADtoBS,
   convertBStoADDate,
-  getDaysInBsMonth,
   normalizeDateToBSISO,
 } from './nepaliCalendar';
 
@@ -105,7 +105,8 @@ export function normalizeBsDate(value?: string | null): string {
   const year = Number(yearText);
   const month = Number(monthText);
   const day = Number(dayText);
-  if (month < 1 || month > 12 || day < 1 || day > getDaysInBsMonth(year, month)) return '';
+  const maxDay = DAYS_IN_BS_MONTH[year]?.[month - 1] ?? 32;
+  if (month < 1 || month > 12 || day < 1 || day > maxDay) return '';
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
@@ -133,13 +134,39 @@ export function buildTimelineBuckets(
 ): TimelineBucket[] {
   const from = normalizeBsDate(range.from);
   const to = normalizeBsDate(range.to);
+  if (!from || !to || from > to) return [];
+
+  if (period === 'fiscal') {
+    const [fromYear, fromMonth] = from.split('-').map(Number);
+    const [toYear, toMonth] = to.split('-').map(Number);
+    const firstFiscalYear = fromMonth >= 4 ? fromYear : fromYear - 1;
+    const lastFiscalYear = toMonth >= 4 ? toYear : toYear - 1;
+    const buckets: TimelineBucket[] = [];
+    for (let year = firstFiscalYear; year <= lastFiscalYear; year += 1) {
+      const fiscalStart = `${year}-04-01`;
+      const fiscalEndYear = year + 1;
+      const fiscalEndDay = DAYS_IN_BS_MONTH[fiscalEndYear]?.[2] ?? 32;
+      const fiscalEnd = `${fiscalEndYear}-03-${String(fiscalEndDay).padStart(2, '0')}`;
+      const bucketFrom = from > fiscalStart ? from : fiscalStart;
+      const bucketTo = to < fiscalEnd ? to : fiscalEnd;
+      if (bucketFrom <= bucketTo) {
+        buckets.push({
+          key: `${year}/${fiscalEndYear}`,
+          label: `${year}/${fiscalEndYear}`,
+          from: bucketFrom,
+          to: bucketTo,
+        });
+      }
+    }
+    return buckets;
+  }
+
   const fromSerial = bsDateToSerial(from);
   const toSerial = bsDateToSerial(to);
-  if (fromSerial === null || toSerial === null || fromSerial > toSerial) return [];
+  if (fromSerial === null || toSerial === null) return [];
 
   const buckets = new Map<string, TimelineBucket>();
-  const end = Math.min(toSerial, fromSerial + 3650);
-  for (let serial = fromSerial; serial <= end; serial += 1) {
+  for (let serial = fromSerial; serial <= toSerial; serial += 1) {
     const date = serialToBsDate(serial);
     const [yearText, monthText, dayText] = date.split('-');
     const year = Number(yearText);
@@ -167,10 +194,6 @@ export function buildTimelineBuckets(
     } else if (period === 'yearly') {
       key = String(year);
       label = `${year}`;
-    } else if (period === 'fiscal') {
-      const startYear = month >= 4 ? year : year - 1;
-      key = `${startYear}/${startYear + 1}`;
-      label = `${startYear}/${startYear + 1}`;
     } else if (period === 'daily') {
       label = `${month}/${day}`;
     }
@@ -191,7 +214,7 @@ export function buildAssignmentEvents(
 ): AssignmentEvent[] {
   const byComplaint = new Map<string, AssignmentEvent[]>();
   history.forEach((item) => {
-    const assignedAt = normalizeBsDate(item.assignedAt || item.recordedAt);
+    const assignedAt = normalizeBsDate(item.assignedAt) || normalizeBsDate(item.recordedAt);
     if (!item.complaintId || !assignedAt) return;
     const event: AssignmentEvent = {
       complaintId: item.complaintId,

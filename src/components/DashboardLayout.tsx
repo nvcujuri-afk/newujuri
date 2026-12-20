@@ -2,10 +2,11 @@ import React, { useState } from 'react';
 import {
   BarChart3,
   Bell,
-  Building2,
   CalendarDays,
   ClipboardCheck,
+  ClipboardList,
   Cloud,
+  Clock3,
   FilePlus2,
   FileSpreadsheet,
   FlaskConical,
@@ -70,7 +71,7 @@ interface DashboardLayoutProps {
 
 const TAB_TITLES: Record<NavTabId, string> = {
   dashboard: 'मुख्य ड्यासबोर्ड',
-  officer_workload: 'अधिकृत कार्यभार तथा प्रदर्शन',
+  officer_workload: 'कार्यबोझ विश्लेषण',
   complaints: 'उजुरी व्यवस्थापन सूची',
   new_complaint: 'नयाँ उजुरी दर्ता',
   hello_sarkar: 'हेल्लो सरकार उजुरी',
@@ -78,8 +79,9 @@ const TAB_TITLES: Record<NavTabId, string> = {
   online_complaints: 'अनलाइन उजुरीहरू',
   technical_projects: 'प्राविधिक परीक्षण',
   technical_examiners: 'प्राविधिक परीक्षक सूची',
-  employee_monitoring: 'कार्यालय तथा कर्मचारी अनुगमन',
+  employee_monitoring: 'समय/पोशाक अनुगमन',
   citizen_charter: 'नागरिक बडापत्र अनुगमन',
+  service_survey: 'सेवाग्राही सर्वेक्षण',
   investigations: 'छानविन तथा अन्वेषण',
   sample_testing: 'प्रयोगशाला नमूना परीक्षण',
   hotspot_map: 'नेपाल उजुरी हटस्पट नक्सा',
@@ -135,7 +137,6 @@ export function DashboardLayout({
       label: 'मुख्य कार्यक्षेत्र',
       items: [
         { id: 'dashboard', label: 'ड्यासबोर्ड', icon: LayoutDashboard },
-        { id: 'officer_workload', label: 'अधिकृत कार्यभार', icon: BarChart3 },
         { id: 'complaints', label: 'उजुरी सूची', icon: ListChecks, badge: counts.complaints },
         { id: 'new_complaint', label: 'नयाँ उजुरी दर्ता', icon: FilePlus2 },
       ],
@@ -162,8 +163,9 @@ export function DashboardLayout({
               { id: 'sample_testing' as NavTabId, label: 'प्रयोगशाला परीक्षण', icon: FlaskConical, badge: counts.labTests },
             ]
           : []),
-        { id: 'employee_monitoring', label: 'कार्यालय अनुगमन', icon: Building2 },
-        { id: 'citizen_charter', label: 'नागरिक बडापत्र', icon: ClipboardCheck },
+        { id: 'employee_monitoring', label: 'समय/पोशाक अनुगमन', icon: Clock3 },
+        { id: 'citizen_charter', label: 'नागरिक बडापत्र अनुगमन', icon: ClipboardCheck },
+        { id: 'service_survey', label: 'सेवाग्राही सर्वेक्षण', icon: ClipboardList },
         { id: 'investigations', label: 'छानविन / अन्वेषण', icon: Search },
       ],
     },
@@ -178,6 +180,7 @@ export function DashboardLayout({
           : []),
         ...(canManageNotices ? [{ id: 'notices' as NavTabId, label: 'सूचना व्यवस्थापन', icon: Megaphone }] : []),
         ...(isAdmin ? [{ id: 'users' as NavTabId, label: 'प्रयोगकर्ताहरू', icon: Users }] : []),
+        { id: 'officer_workload', label: 'कार्यबोझ विश्लेषण', icon: BarChart3 },
         ...(isAdmin ? [{ id: 'audit_logs' as NavTabId, label: 'अडिट लग', icon: History }] : []),
         { id: 'settings', label: 'सेटिङ', icon: Settings },
       ],
@@ -203,7 +206,7 @@ export function DashboardLayout({
 
   const roleSubtitle =
     user.role === 'admin'
-      ? 'केन्द्र प्रशासक'
+      ? 'केन्द्र एडमिन'
       : user.role === 'mahashakha'
         ? user.mahashakha || 'महाशाखा'
         : user.role === 'officer'

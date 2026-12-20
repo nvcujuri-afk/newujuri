@@ -18,6 +18,7 @@ const CONFIG = {
     EMPLOYEE_MONITORING: 'कर्मचारी_अनुगमन',
     EMPLOYEE_MONITORING_ITEMS: 'कर्मचारी_अनुगमन_विवरण',
     CITIZEN_CHARTER: 'CitizenCharter',
+    SURVEY: 'Survey',
     INVESTIGATIONS: 'Investigations',
     NOTIFICATIONS: 'Notifications',
     NOTICES: 'Notices',
@@ -31,6 +32,39 @@ const CONFIG = {
   },
   API_KEY: 'nvc2026secretkey',
   VERSION: '2.3.0'
+};
+
+const CITIZEN_CHARTER_HEADERS = [
+  'timestamp', 'm_date', 'm_pradesh', 'm_jilla', 'm_sthaaniya', 'm_office',
+  'm_main_services', 'm_q1', 'm_q2', 'm_q3', 'm_q4', 'm_q5', 'm_q6',
+  'm_q7', 'm_q8', 'm_q9', 'm_q10', 'm_q11', 'm_q12',
+  'f_1', 'f_2', 'f_3', 'f_4', 'f_5', 'f_6', 'f_7', 'f_8', 'f_9', 'f_10',
+  'm_problems', 'm_measures', 'd_total', 'd_working', 'd_vacant', 'd_pending',
+  'd_excess', 'm_comment', 'monitor_name', 'monitor_rank'
+];
+
+const SURVEY_HEADERS = [
+  'timestamp', 'survey_date', 'pradesh', 'jilla', 'sthaaniya_taha', 'gender',
+  'karyalay_1', 'karyalay_2', 'karyalay_3', 'mukhya_karyalay', 'janakari_chha',
+  'samay_janakari', 'kaam_bhayeko', 'karan_kagajat', 'karan_karmachari',
+  'karan_na', 'karan_ghus', 'sahayog_parera', 'helper_type', 'ghus_parera',
+  'ghus_diye_kaslai', 'main_satisfaction', 'santushti_positive',
+  'santushti_negative', 'satisfaction_flag', 'sujhaw', 'ramro_karyalay',
+  'weak_karyalay', 'suchana_hak', 'ujuri_gareko', 'sunuwai_sahabhagi',
+  'bikas_janakari', 'bikas_sahabhagi', 'gunastar', 'suchana_pati',
+  'yojana_santushti', 'asantushti_karan_yojana', 'asantushti_karan_other'
+];
+
+const CITIZEN_CHARTER_HEADER_ALIASES = {
+  timestamp: ['created_at', 'charter_id', 'id'],
+  m_date: ['monitoring_date', 'मिति'],
+  m_pradesh: ['province', 'प्रदेश'],
+  m_jilla: ['district', 'जिल्ला'],
+  m_sthaaniya: ['localLevel', 'स्थानीय तह'],
+  m_office: ['organization', 'कार्यालय'],
+  m_problems: ['findings'],
+  m_measures: ['instructions'],
+  m_comment: ['remarks']
 };
 
 // ==================== PARAMETER MAPPING ====================
@@ -677,6 +711,11 @@ function getAssignmentOfficers(user) {
     });
 }
 
+function serializeHistoryDate(value) {
+  if (value instanceof Date && !isNaN(value.getTime())) return value.toISOString();
+  return value === undefined || value === null ? '' : String(value);
+}
+
 function getComplaintHistory(user) {
   var assignments = getSheetData(CONFIG.SHEETS.ASSIGNMENT_HISTORY)
     .filter(function(entry) { return recordMatchesUser(entry, user); })
@@ -687,14 +726,14 @@ function getComplaintHistory(user) {
         previousAssignedTo: String(getRecordValue(entry, ['previousAssignedTo']) || ''),
         assignedTo: String(getRecordValue(entry, ['assignedTo']) || ''),
         assignedBy: String(getRecordValue(entry, ['assignedBy']) || ''),
-        assignedAt: String(getRecordValue(entry, ['assignedAt']) || ''),
+        assignedAt: serializeHistoryDate(getRecordValue(entry, ['assignedAt'])),
         mahashakha: String(getRecordValue(entry, ['mahashakha']) || ''),
         shakha: String(getRecordValue(entry, ['shakha']) || ''),
         assignmentRemarks: String(getRecordValue(entry, ['assignmentRemarks']) || ''),
-        deadline: String(getRecordValue(entry, ['deadline']) || ''),
+        deadline: serializeHistoryDate(getRecordValue(entry, ['deadline'])),
         instructions: String(getRecordValue(entry, ['instructions']) || ''),
         assignmentType: String(getRecordValue(entry, ['assignmentType']) || ''),
-        recordedAt: String(getRecordValue(entry, ['recordedAt']) || '')
+        recordedAt: serializeHistoryDate(getRecordValue(entry, ['recordedAt']))
       };
     });
   var statuses = getSheetData(CONFIG.SHEETS.STATUS_HISTORY)
@@ -706,7 +745,7 @@ function getComplaintHistory(user) {
         previousStatus: String(getRecordValue(entry, ['previousStatus']) || ''),
         newStatus: String(getRecordValue(entry, ['newStatus']) || ''),
         changedBy: String(getRecordValue(entry, ['changedBy']) || ''),
-        changedAt: String(getRecordValue(entry, ['changedAt']) || ''),
+        changedAt: serializeHistoryDate(getRecordValue(entry, ['changedAt'])),
         assignedTo: String(getRecordValue(entry, ['assignedTo']) || ''),
         mahashakha: String(getRecordValue(entry, ['mahashakha']) || ''),
         shakha: String(getRecordValue(entry, ['shakha']) || ''),
@@ -1218,7 +1257,7 @@ function bulkAssignComplaints(params, user) {
     return {
       success: false,
       message: rollbackErrors.length
-        ? 'सामूहिक Assignment असफल भयो र सबै परिवर्तन फिर्ता हुन सकेनन्। तुरुन्त प्रशासकलाई सम्पर्क गर्नुहोस्। ' + rollbackErrors.join(' । ')
+        ? 'सामूहिक Assignment असफल भयो र सबै परिवर्तन फिर्ता हुन सकेनन्। तुरुन्त एडमिनलाई सम्पर्क गर्नुहोस्। ' + rollbackErrors.join(' । ')
         : 'सामूहिक Assignment पूरा भएन; परिवर्तनहरू फिर्ता गरियो। ' + String(error)
     };
   } finally {
@@ -1254,6 +1293,11 @@ function recordMatchesUser(row, user) {
   const division = canonicalAccessDivision(getRecordValue(row, ['mahashakha', 'महाशाखा', 'targetMahashakha'])) ||
     (targetIsDivision ? targetDivision : '');
   const createdBy = String(getRecordValue(row, ['createdBy', 'created_by', 'सिर्जना गर्ने', 'बनाउने']) || '').trim().toLowerCase();
+  const monitorName = String(getRecordValue(row, ['monitor_name']) || '').trim().toLowerCase();
+  const monitorMatchesUser = [user.username, user.name]
+    .map(value => String(value || '').trim().toLowerCase())
+    .filter(Boolean)
+    .indexOf(monitorName) !== -1;
   const assignedTo = String(getRecordValue(row, ['assignedTo', 'assigned_to', 'जिम्मेवारी प्राप्त अधिकृत']) || '').trim().toLowerCase();
   const previousAssignedTo = String(getRecordValue(row, ['previousAssignedTo', 'previous_assigned_to']) || '').trim().toLowerCase();
 
@@ -1261,20 +1305,22 @@ function recordMatchesUser(row, user) {
     const allowed = ACCESS_DIVISION_BRANCHES[user.mahashakha] || [];
     return (branch && allowed.includes(branch) && (!division || division === user.mahashakha)) ||
       (!branch && division && division === user.mahashakha) ||
-      (!branch && !division && createdBy === user.username.toLowerCase());
+    (!branch && !division && (createdBy === user.username.toLowerCase() || monitorMatchesUser));
   }
   if (user.role === 'shakha') {
     const userBranch = canonicalAccessBranch(user.shakha);
     // Primary match: सम्बन्धित शाखा column मा यो शाखाको नाम छ भने सधैँ देखिने
     if (branch && branch === userBranch) return true;
     // Fallback: no branch set but created by this user (own records)
-    if (!branch && (!division || division === user.mahashakha) && createdBy === user.username.toLowerCase()) return true;
+    if (!branch && (!division || division === user.mahashakha) &&
+        (createdBy === user.username.toLowerCase() || monitorMatchesUser)) return true;
     return false;
   }
   if (user.role === 'officer') {
     return assignedTo === user.username.toLowerCase() ||
       previousAssignedTo === user.username.toLowerCase() ||
-      createdBy === user.username.toLowerCase();
+    createdBy === user.username.toLowerCase() ||
+    monitorMatchesUser;
   }
   return false;
 }
@@ -1293,6 +1339,7 @@ function getActionSheet(action) {
     getTechnicalExaminers: CONFIG.SHEETS.TECHNICAL_EXAMINERS,
     getEmployeeMonitoring: CONFIG.SHEETS.EMPLOYEE_MONITORING,
     getCitizenCharter: CONFIG.SHEETS.CITIZEN_CHARTER,
+    getSurvey: CONFIG.SHEETS.SURVEY,
     getInvestigations: CONFIG.SHEETS.INVESTIGATIONS,
     getNotifications: CONFIG.SHEETS.NOTIFICATIONS,
     getLaboratoryTests: CONFIG.SHEETS.LABORATORY_TESTS,
@@ -1314,6 +1361,12 @@ function getActionSheet(action) {
     updateEmployeeMonitoring: CONFIG.SHEETS.EMPLOYEE_MONITORING,
     deleteEmployeeMonitoring: CONFIG.SHEETS.EMPLOYEE_MONITORING,
     saveCitizenCharter: CONFIG.SHEETS.CITIZEN_CHARTER,
+    deleteCitizenCharter: CONFIG.SHEETS.CITIZEN_CHARTER,
+    saveCitizenCharterV2: CONFIG.SHEETS.CITIZEN_CHARTER,
+    deleteCitizenCharterV2: CONFIG.SHEETS.CITIZEN_CHARTER,
+    saveSurveyV2: CONFIG.SHEETS.SURVEY,
+    updateSurveyV2: CONFIG.SHEETS.SURVEY,
+    deleteSurveyV2: CONFIG.SHEETS.SURVEY,
     createInvestigation: CONFIG.SHEETS.INVESTIGATIONS,
     saveInvestigation: CONFIG.SHEETS.INVESTIGATIONS,
     updateInvestigation: CONFIG.SHEETS.INVESTIGATIONS,
@@ -1330,6 +1383,12 @@ function getActionSheet(action) {
 function authorizeDataMutation(action, params, user) {
   const sheetName = getActionSheet(action);
   if (!sheetName || user.role === 'admin') return { allowed: true };
+  if (
+    sheetName === CONFIG.SHEETS.SURVEY &&
+    (action === 'updateSurveyV2' || action === 'deleteSurveyV2')
+  ) {
+    return { allowed: false, message: 'Only administrators can edit or delete survey records.' };
+  }
   if (action === 'sendNotification' &&
       !getRecordValue(params, ['targetShakha', 'target_shakha', 'targetMahashakha', 'mahashakha'])) {
     return { allowed: false, message: 'सूचनाको लक्षित शाखा वा महाशाखा छान्नुहोस्' };
@@ -1354,7 +1413,8 @@ function authorizeDataMutation(action, params, user) {
     TechnicalInspectors: 'inspector_id',
     TechnicalExaminers: 'id',
     'कर्मचारी_अनुगमन': 'ID',
-    CitizenCharter: 'charter_id',
+    CitizenCharter: 'timestamp',
+    Survey: 'timestamp',
     Investigations: 'id',
     Notifications: 'notification_id',
     'प्रयोगशाला_परीक्षण': 'id'
@@ -1365,6 +1425,14 @@ function authorizeDataMutation(action, params, user) {
     ? getSheetData(sheetName).find(row => String(row[normalizeKey(idColumn)] || '') === String(suppliedId))
     : null;
   if (existing && !recordMatchesUser(existing, user)) {
+    const isIdenticalSurveyRetry =
+      sheetName === CONFIG.SHEETS.SURVEY &&
+      action === 'saveSurveyV2' &&
+      SURVEY_HEADERS.every(header =>
+        String(existing[normalizeKey(header)] || '').trim() ===
+        String(params[header] === undefined || params[header] === null ? '' : params[header]).trim()
+      );
+    if (isIdenticalSurveyRetry) return { allowed: true };
     return { allowed: false, message: 'यो रेकर्डमा पहुँच अनुमति छैन' };
   }
 
@@ -1502,10 +1570,11 @@ function getOnlineComplaintsHeaders() {
 
 function getEmployeeMonitoringHeaders() {
   return ['ID','मिति','कार्यालय_नाम','प्रदेश','जिल्ला','स्थानीय_तह','सम्बन्धित शाखा','महाशाखा','पोशाक_गणना','समय_गणना','कार्यकक्षमा_नभेटिएका_गणना','पोशाक_कर्मचारीहरु','समय_कर्मचारीहरु','कार्यकक्षमा_नभेटिएका_कर्मचारीहरु',
-    'निर्देशन_मिति','कैफियत','बनाउने','समय_टिम्स्ट्याम्प'];
+    'निर्देशन_मिति','कैफियत','बनाउने','समय_टिम्स्ट्याम्प','monitoringTime','officePhone','approvedPositions','workingStaff','vacantPositions',
+    'inspectionTeamLeaderName','inspectionTeamLeaderPost','officeOfficialName','officeOfficialPost','previousAbsenceViolationCount'];
 }
 function getEmployeeMonitoringItemHeaders() {
-  return ['ID', 'MonitoringID', 'Type', 'Name', 'Post', 'Symbol'];
+  return ['ID', 'MonitoringID', 'Type', 'Name', 'Post', 'Symbol', 'Remarks'];
 }
 
 function saveToExistingSheetObject(sheet, data, idColumn) {
@@ -1862,6 +1931,456 @@ function generateProjectId() {
   const yy = now.getFullYear();
   const stamp = now.getTime().toString().slice(-6);
   return `P-${yy}-${stamp}`;
+}
+
+function ensureStructuredDataSheetSchema(spreadsheet, sheetName, requiredHeaders, aliases) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    let sheet = spreadsheet.getSheetByName(sheetName);
+    if (!sheet) {
+      sheet = spreadsheet.insertSheet(sheetName);
+      if (sheet.getMaxColumns() < requiredHeaders.length) {
+        sheet.insertColumnsAfter(
+          sheet.getMaxColumns(),
+          requiredHeaders.length - sheet.getMaxColumns()
+        );
+      }
+      sheet.getRange(1, 1, 1, requiredHeaders.length).setValues([requiredHeaders]);
+      sheet.getRange(1, 1, 1, requiredHeaders.length).setFontWeight('bold');
+      sheet.setFrozenRows(1);
+      return { success: true, sheet: sheet, created: true, migrated: false };
+    }
+
+    const lastColumn = sheet.getLastColumn();
+    const lastRow = sheet.getLastRow();
+    const existingHeaders = lastColumn
+      ? sheet.getRange(1, 1, 1, lastColumn).getDisplayValues()[0].map(value => String(value).trim())
+      : [];
+    const exactMatch = existingHeaders.length === requiredHeaders.length &&
+      requiredHeaders.every((header, index) => existingHeaders[index] === header);
+    if (exactMatch) {
+      return { success: true, sheet: sheet, created: false, migrated: false };
+    }
+
+    if (!existingHeaders.some(Boolean)) {
+      if (lastRow > 1) {
+        return {
+          success: false,
+          message: sheetName + ' has data rows but no recognizable header row; no changes were made.'
+        };
+      }
+      if (sheet.getMaxColumns() < requiredHeaders.length) {
+        sheet.insertColumnsAfter(
+          sheet.getMaxColumns(),
+          requiredHeaders.length - sheet.getMaxColumns()
+        );
+      }
+      sheet.getRange(1, 1, 1, requiredHeaders.length).setValues([requiredHeaders]);
+      sheet.getRange(1, 1, 1, requiredHeaders.length).setFontWeight('bold');
+      sheet.setFrozenRows(1);
+      return { success: true, sheet: sheet, created: false, migrated: true };
+    }
+
+    const sourceValues = lastRow > 1 && lastColumn
+      ? sheet.getRange(2, 1, lastRow - 1, lastColumn).getValues()
+      : [];
+    const sourceFormulas = lastRow > 1 && lastColumn
+      ? sheet.getRange(2, 1, lastRow - 1, lastColumn).getFormulas()
+      : [];
+    const sourceColumnsByHeader = {};
+    const unmappedPopulatedHeaders = [];
+
+    existingHeaders.forEach((header, columnIndex) => {
+      const key = normalizeKey(header);
+      const canonicalHeader = requiredHeaders.find(requiredHeader => {
+        if (normalizeKey(requiredHeader) === key) return true;
+        const headerAliases = aliases && aliases[requiredHeader] ? aliases[requiredHeader] : [];
+        return headerAliases.some(alias => normalizeKey(alias) === key);
+      });
+      if (canonicalHeader) {
+        if (!sourceColumnsByHeader[canonicalHeader]) sourceColumnsByHeader[canonicalHeader] = [];
+        sourceColumnsByHeader[canonicalHeader].push(columnIndex);
+        return;
+      }
+
+      const hasData = sourceValues.some(row =>
+        row[columnIndex] !== '' && row[columnIndex] !== null && row[columnIndex] !== undefined
+      );
+      if (hasData) unmappedPopulatedHeaders.push(String(header || 'Column ' + (columnIndex + 1)));
+    });
+
+    if (unmappedPopulatedHeaders.length) {
+      return {
+        success: false,
+        message: sheetName + ' contains populated columns that cannot be mapped safely (' +
+          unmappedPopulatedHeaders.join(', ') + '); no changes were made.'
+      };
+    }
+
+    const sourceColumnByHeader = {};
+    for (const requiredHeader of requiredHeaders) {
+      const candidates = sourceColumnsByHeader[requiredHeader] || [];
+      if (candidates.length > 1) {
+        const populatedCandidates = candidates.filter(columnIndex =>
+          sourceValues.some(row =>
+            row[columnIndex] !== '' && row[columnIndex] !== null && row[columnIndex] !== undefined
+          )
+        );
+        if (populatedCandidates.length > 1) {
+          return {
+            success: false,
+            message: sheetName + ' has multiple populated columns for "' + requiredHeader +
+              '"; no changes were made.'
+          };
+        }
+        sourceColumnByHeader[requiredHeader] =
+          populatedCandidates.length ? populatedCandidates[0] : candidates[0];
+      } else if (candidates.length === 1) {
+        sourceColumnByHeader[requiredHeader] = candidates[0];
+      }
+    }
+
+    const migratedRows = [requiredHeaders];
+    sourceValues.forEach((row, rowIndex) => {
+      migratedRows.push(requiredHeaders.map(header => {
+        const sourceColumn = sourceColumnByHeader[header];
+        if (sourceColumn === undefined) return '';
+        const formula = sourceFormulas[rowIndex] && sourceFormulas[rowIndex][sourceColumn];
+        return formula || row[sourceColumn];
+      }));
+    });
+
+    let backupName = '';
+    if (lastRow > 1) {
+      const backupBase = sheetName + '_schema_backup_' + Date.now();
+      backupName = backupBase;
+      let suffix = 1;
+      while (spreadsheet.getSheetByName(backupName)) {
+        backupName = backupBase + '_' + suffix;
+        suffix += 1;
+      }
+      const backup = sheet.copyTo(spreadsheet);
+      backup.setName(backupName);
+    }
+
+    const oldColumnCount = Math.max(lastColumn, requiredHeaders.length);
+    if (sheet.getMaxColumns() < oldColumnCount) {
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), oldColumnCount - sheet.getMaxColumns());
+    }
+    sheet.getRange(1, 1, Math.max(lastRow, 1), oldColumnCount).clearContent();
+    sheet.getRange(1, 1, migratedRows.length, requiredHeaders.length).setValues(migratedRows);
+    sheet.getRange(1, 1, 1, requiredHeaders.length).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+    return {
+      success: true,
+      sheet: sheet,
+      created: false,
+      migrated: true,
+      backupSheet: backupName
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function writeStructuredRecordAndVerify(sheet, headers, rowNumber, rowValues, identifier) {
+  const range = sheet.getRange(rowNumber, 1, 1, headers.length);
+  range.setNumberFormat('@');
+  range.setValues([rowValues]);
+  SpreadsheetApp.flush();
+  const savedValues = range.getDisplayValues()[0].map(value => String(value));
+  if (!savedValues.every((value, index) => value === String(rowValues[index]))) {
+    return {
+      success: false,
+      message: 'Google Sheets read-back verification failed for record ' + identifier + '.'
+    };
+  }
+  return { success: true };
+}
+
+function getCitizenCharterSheetForMutation() {
+  return ensureStructuredDataSheetSchema(
+    getSpreadsheet(),
+    CONFIG.SHEETS.CITIZEN_CHARTER,
+    CITIZEN_CHARTER_HEADERS,
+    CITIZEN_CHARTER_HEADER_ALIASES
+  );
+}
+
+function saveCitizenCharterRecord(params) {
+  const validated = getCitizenCharterSheetForMutation();
+  if (!validated.success) return validated;
+  const sheet = validated.sheet;
+  const timestamp = String(params.timestamp || '').trim();
+  if (!timestamp || Number.isNaN(new Date(timestamp).getTime())) {
+    return { success: false, message: 'Valid submission timestamp is required.' };
+  }
+  if (
+    !String(params.m_date || '').trim() ||
+    !String(params.m_pradesh || '').trim() ||
+    !String(params.m_jilla || '').trim() ||
+    !String(params.m_sthaaniya || '').trim() ||
+    !String(params.m_office || '').trim() ||
+    !String(params.monitor_name || '').trim() ||
+    !String(params.monitor_rank || '').trim()
+  ) {
+    return { success: false, message: 'Required citizen charter monitoring fields are missing.' };
+  }
+
+  const allowedAnswers = {
+    m_q1: ['स्पष्ट बुझिने', 'स्पष्ट नबुझिने', 'पढ्न झन्झटिलो', 'नभएको'],
+    m_q2: ['स्पष्ट उल्लेख भएको', 'उल्लेख नभएको', 'आंशिक', 'नभएको'],
+    m_q3: ['उल्लेख भएको', 'उल्लेख नभएको', 'आंशिक', 'नभएको'],
+    m_q4: ['भएको', 'नभएको'],
+    m_q5: ['देखियो', 'देखिएन'],
+    m_q6: ['भएको', 'नभएको'],
+    m_q7: ['गरेको', 'नगरेको'],
+    m_q8: ['भएको', 'नभएको'],
+    m_q9: ['ई-हाजिरी', 'रजिष्टर', 'दुवै'],
+    m_q10: ['भेटियो', 'भेटिएन', 'आंशिक'],
+    m_q11: ['भएको', 'नभएको'],
+    m_q12: ['राम्रो', 'नराम्रो', 'ठीकै']
+  };
+  for (const field in allowedAnswers) {
+    const value = String(params[field] || '').trim();
+    if (value && allowedAnswers[field].indexOf(value) === -1) {
+      return { success: false, message: 'Invalid answer for ' + field };
+    }
+  }
+  const facilityAnswers = ['छ / अध्यावधिक', 'छैन', 'सामान्य'];
+  for (let facilityIndex = 1; facilityIndex <= 10; facilityIndex++) {
+    const value = String(params['f_' + facilityIndex] || '').trim();
+    if (value && facilityAnswers.indexOf(value) === -1) {
+      return { success: false, message: 'Invalid facility answer for f_' + facilityIndex };
+    }
+  }
+
+  const rowValues = CITIZEN_CHARTER_HEADERS.map(header =>
+    header === 'timestamp'
+      ? timestamp
+      : String(params[header] === undefined || params[header] === null ? '' : params[header])
+  );
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const lastRow = sheet.getLastRow();
+    const timestamps = lastRow > 1
+      ? sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues().map(row => String(row[0]).trim())
+      : [];
+    const existingIndex = timestamps.indexOf(timestamp);
+    const rowNumber = existingIndex >= 0 ? existingIndex + 2 : lastRow + 1;
+    const writeResult = writeStructuredRecordAndVerify(
+      sheet,
+      CITIZEN_CHARTER_HEADERS,
+      rowNumber,
+      rowValues,
+      timestamp
+    );
+    if (!writeResult.success) return writeResult;
+    CacheService.getScriptCache().remove('nvc_counts_v1');
+    return { success: true, id: timestamp };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteCitizenCharterRecord(timestamp) {
+  const validated = getCitizenCharterSheetForMutation();
+  if (!validated.success) return validated;
+  const id = String(timestamp || '').trim();
+  if (!id) return { success: false, message: 'Citizen charter timestamp is required.' };
+  const sheet = validated.sheet;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const lastRow = sheet.getLastRow();
+    if (lastRow < 2) return { success: false, message: 'Citizen charter record not found.' };
+    const timestamps = sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues().map(row => String(row[0]).trim());
+    const existingIndex = timestamps.indexOf(id);
+    if (existingIndex < 0) return { success: false, message: 'Citizen charter record not found.' };
+    sheet.deleteRow(existingIndex + 2);
+    SpreadsheetApp.flush();
+    CacheService.getScriptCache().remove('nvc_counts_v1');
+    return { success: true, id: id };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getSurveySheetForMutation() {
+  return ensureStructuredDataSheetSchema(
+    getSpreadsheet(),
+    CONFIG.SHEETS.SURVEY,
+    SURVEY_HEADERS,
+    {}
+  );
+}
+
+function validateSurveyRecord(params) {
+  const timestamp = String(params.timestamp || '').trim();
+  if (!timestamp || Number.isNaN(new Date(timestamp).getTime())) {
+    return { success: false, message: 'Valid survey submission timestamp is required.' };
+  }
+  if (
+    !String(params.survey_date || '').trim() ||
+    !String(params.mukhya_karyalay || '').trim() ||
+    !String(params.main_satisfaction || '').trim()
+  ) {
+    return { success: false, message: 'Survey date, main office, and overall satisfaction are required.' };
+  }
+  if (String(params.main_satisfaction) !== String(params.satisfaction_flag || '')) {
+    return { success: false, message: 'Satisfaction flag must match the overall satisfaction answer.' };
+  }
+  if (String(params.sujhaw || '').trim().split(/\s+/).filter(Boolean).length > 100) {
+    return { success: false, message: 'Suggestion must not exceed 100 words.' };
+  }
+
+  const allowedAnswers = {
+    gender: ['पुरुष', 'महिला', 'अन्य'],
+    janakari_chha: ['छ', 'छैन'],
+    samay_janakari: ['छ', 'छैन'],
+    kaam_bhayeko: ['भयो', 'भएन'],
+    karan_kagajat: ['तोकिएको कागजात पेश नगरेकोले'],
+    karan_karmachari: ['सम्बन्धित कर्मचारी नभएकोले'],
+    karan_na: ['कर्मचारी भएपनि काम नगरेकोले'],
+    karan_ghus: ['अतिरिक्त रकम नदिएकोले'],
+    sahayog_parera: ['पर्‍यो', 'परेन'],
+    ghus_parera: ['पर्‍यो', 'परेन'],
+    main_satisfaction: ['सन्तुष्ट', 'असन्तुष्ट'],
+    satisfaction_flag: ['सन्तुष्ट', 'असन्तुष्ट'],
+    suchana_hak: ['छ', 'छैन'],
+    ujuri_gareko: ['गरेको छु', 'गरेको छैन', 'गुनासो गर्नु परेको छैन', 'विश्वास छैन'],
+    sunuwai_sahabhagi: ['छ', 'छैन', 'सुनुवाई हुने गरेको छैन'],
+    bikas_janakari: ['छ', 'छैन'],
+    bikas_sahabhagi: ['भएको छु', 'भएको छैन', 'कार्यक्रम भएका छैनन्'],
+    gunastar: ['राम्रो', 'मध्यम', 'कमजोर'],
+    suchana_pati: ['छ', 'छैन', 'हेरेको छैन'],
+    yojana_santushti: ['सन्तुष्ट', 'असन्तुष्ट'],
+  };
+  for (const field in allowedAnswers) {
+    const value = String(params[field] || '').trim();
+    if (value && allowedAnswers[field].indexOf(value) === -1) {
+      return { success: false, message: 'Invalid survey answer for ' + field };
+    }
+  }
+
+  const listAnswers = {
+    helper_type: ['लेखापढी व्यवसायी', 'कानुन व्यवसायी', 'राजनीतिक दलका कार्यकर्ता', 'चिनजानका कर्मचारी', 'अन्य'],
+    ghus_diye_kaslai: ['सम्बन्धित कर्मचारीलाई सोझै', 'लेखापढी व्यवसायी मार्फत', 'अन्य मध्यस्थकर्ता मार्फत'],
+    santushti_positive: [
+      'समयमै काम भएको', 'सेवा शुल्क उचित भएको', 'सेवा गुणस्तरीय भएको',
+      'प्रक्रिया सहज भएको', 'कर्मचारीको व्यवहार राम्रो रहेको', 'अन्य'
+    ],
+    asantushti_karan_yojana: [
+      'तोकिएको समयमा सम्पन्न नभएकोले', 'गुणस्तर कमजोर भएकोले', 'मापदण्ड विपरीत भएकोले'
+    ],
+    asantushti_karan_other: ['अन्य'],
+  };
+  for (const field in listAnswers) {
+    const value = String(params[field] || '').trim();
+    const answers = value ? value.split(/\s*\|\s*|\r?\n/).map(item => item.trim()).filter(Boolean) : [];
+    if (answers.some(answer => listAnswers[field].indexOf(answer) === -1)) {
+      return { success: false, message: 'Invalid survey selection for ' + field };
+    }
+  }
+
+  const negativeSatisfactionValue = String(params.santushti_negative || '').trim();
+  const negativeSatisfactionAnswers = negativeSatisfactionValue
+    ? negativeSatisfactionValue.split(/\s*\|\s*|\r?\n/).map(item => item.trim()).filter(Boolean)
+    : [];
+  const negativeSatisfactionOptions = [
+    'समयमा काम नभएको',
+    'सेवा शुल्क बढी भएको',
+    'सेवा गुणस्तरीय नभएको',
+    'प्रक्रिया झन्झटिलो भएको',
+    'कर्मचारीको व्यवहार राम्रो नरहेको',
+    'अतिरिक्त रकम दिनुपरेकोले',
+  ];
+  const negativeSatisfactionCategories = negativeSatisfactionAnswers.map(answer =>
+    answer.indexOf('अन्य: ') === 0 ? 'अन्य' : answer
+  );
+  const invalidNegativeSatisfactionAnswer = negativeSatisfactionAnswers.some(answer =>
+    answer.indexOf('अन्य: ') === 0
+      ? !answer.slice('अन्य: '.length).trim()
+      : negativeSatisfactionOptions.indexOf(answer) === -1
+  );
+  if (String(params.main_satisfaction || '').trim() === 'असन्तुष्ट') {
+    if (!negativeSatisfactionAnswers.length) {
+      return { success: false, message: 'असन्तुष्टिको कम्तीमा एउटा कारण चयन गर्नुहोस्।' };
+    }
+    if (
+      invalidNegativeSatisfactionAnswer ||
+      new Set(negativeSatisfactionCategories).size !== negativeSatisfactionCategories.length
+    ) {
+      return { success: false, message: 'असन्तुष्टिको कारण वा अन्य विवरण मान्य छैन।' };
+    }
+  } else if (negativeSatisfactionAnswers.length) {
+    return { success: false, message: 'सन्तुष्टिको उत्तरसँग असन्तुष्टिको कारण सुरक्षित गर्न मिल्दैन।' };
+  }
+  return { success: true, timestamp: timestamp };
+}
+
+function saveSurveyRecord(params, requireExisting) {
+  const validatedSheet = getSurveySheetForMutation();
+  if (!validatedSheet.success) return validatedSheet;
+  const validatedRecord = validateSurveyRecord(params);
+  if (!validatedRecord.success) return validatedRecord;
+  const sheet = validatedSheet.sheet;
+  const timestamp = validatedRecord.timestamp;
+  const rowValues = SURVEY_HEADERS.map(header =>
+    header === 'timestamp'
+      ? timestamp
+      : String(params[header] === undefined || params[header] === null ? '' : params[header])
+  );
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const lastRow = sheet.getLastRow();
+    const timestamps = lastRow > 1
+      ? sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues().map(row => String(row[0]).trim())
+      : [];
+    const existingIndex = timestamps.indexOf(timestamp);
+    if (requireExisting && existingIndex < 0) {
+      return { success: false, message: 'Survey record not found.' };
+    }
+    const rowNumber = existingIndex >= 0 ? existingIndex + 2 : lastRow + 1;
+    const writeResult = writeStructuredRecordAndVerify(
+      sheet,
+      SURVEY_HEADERS,
+      rowNumber,
+      rowValues,
+      timestamp
+    );
+    if (!writeResult.success) return writeResult;
+    CacheService.getScriptCache().remove('nvc_counts_v1');
+    return { success: true, id: timestamp };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteSurveyRecord(timestamp) {
+  const validatedSheet = getSurveySheetForMutation();
+  if (!validatedSheet.success) return validatedSheet;
+  const id = String(timestamp || '').trim();
+  if (!id) return { success: false, message: 'Survey timestamp is required.' };
+  const sheet = validatedSheet.sheet;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const lastRow = sheet.getLastRow();
+    if (lastRow < 2) return { success: false, message: 'Survey record not found.' };
+    const timestamps = sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues().map(row => String(row[0]).trim());
+    const existingIndex = timestamps.indexOf(id);
+    if (existingIndex < 0) return { success: false, message: 'Survey record not found.' };
+    sheet.deleteRow(existingIndex + 2);
+    SpreadsheetApp.flush();
+    CacheService.getScriptCache().remove('nvc_counts_v1');
+    return { success: true, id: id };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // Read sheet data as array of objects using header row
@@ -2985,6 +3504,7 @@ function doGet(e) {
         const joined = mainData.map(parent => {
           parent.uniformEmployees = itemsData.filter(i => String(i.monitoringid) === String(parent.id) && i.type === 'uniform');
           parent.timeEmployees = itemsData.filter(i => String(i.monitoringid) === String(parent.id) && i.type === 'time');
+          parent.previousAbsenceEmployees = itemsData.filter(i => String(i.monitoringid) === String(parent.id) && i.type === 'previous_absence');
           const notFoundItems = itemsData.filter(i => String(i.monitoringid) === String(parent.id) && i.type === 'not_found');
           parent.notFoundViolationCount = parent['कार्यकक्षमा_नभेटिएका_गणना'] || notFoundItems.length;
           parent.notFoundEmployees = notFoundItems.length
@@ -2998,32 +3518,50 @@ function doGet(e) {
 
       case 'saveEmployeeMonitoring':
       case 'updateEmployeeMonitoring': {
-        const monitoringId = params.ID || params.id || Date.now().toString();
-        params.ID = monitoringId;
-        // Save Parent Data
-        const parentRes = saveToSheet(CONFIG.SHEETS.EMPLOYEE_MONITORING, params, 'ID');
-        
-        // Save Child Data (Items) if present
-        if (params.uniformEmployees || params.timeEmployees || params.notFoundEmployees) {
-          const itemSheet = getSheet(CONFIG.SHEETS.EMPLOYEE_MONITORING_ITEMS, getEmployeeMonitoringItemHeaders());
-          // Simple approach: delete old items on update, then re-insert
-          deleteItemsByMonitoringId(itemSheet, monitoringId);
-          saveMonitoringItems(itemSheet, monitoringId, 'uniform', params.uniformEmployees);
-          saveMonitoringItems(itemSheet, monitoringId, 'time', params.timeEmployees);
-          saveMonitoringItems(itemSheet, monitoringId, 'not_found', params.notFoundEmployees);
-        }
-        response = parentRes;
+        response = saveEmployeeMonitoringRecord(params);
         break;
       }
-      case 'deleteEmployeeMonitoring':
+      case 'deleteEmployeeMonitoring': {
         response = deleteFromSheet(CONFIG.SHEETS.EMPLOYEE_MONITORING, params.id, 'ID');
+        if (response.success) {
+          const itemSheet = getSheet(CONFIG.SHEETS.EMPLOYEE_MONITORING_ITEMS);
+          if (itemSheet) deleteItemsByMonitoringId(itemSheet, params.id);
+        }
+        break;
+      }
+
+      case 'getCitizenCharter': {
+        const sheetResult = getCitizenCharterSheetForMutation();
+        response = sheetResult.success
+          ? { success: true, data: getScopedSheetData(CONFIG.SHEETS.CITIZEN_CHARTER, sessionUser) }
+          : sheetResult;
+        break;
+      }
+      case 'saveCitizenCharter':
+        response = { success: false, message: 'Please refresh the app and deploy the 39-column CitizenCharter API before saving.' };
+        break;
+      case 'saveCitizenCharterV2':
+        response = saveCitizenCharterRecord(params);
+        break;
+      case 'deleteCitizenCharterV2':
+        response = deleteCitizenCharterRecord(params.id || params.timestamp);
         break;
 
-      case 'getCitizenCharter':
-        response = { success: true, data: getScopedSheetData(CONFIG.SHEETS.CITIZEN_CHARTER, sessionUser) };
+      case 'getSurvey': {
+        const sheetResult = getSurveySheetForMutation();
+        response = sheetResult.success
+          ? { success: true, data: getSheetData(CONFIG.SHEETS.SURVEY) }
+          : sheetResult;
         break;
-      case 'saveCitizenCharter':
-        response = saveToSheet(CONFIG.SHEETS.CITIZEN_CHARTER, params, 'charter_id');
+      }
+      case 'saveSurveyV2':
+        response = saveSurveyRecord(params, false);
+        break;
+      case 'updateSurveyV2':
+        response = saveSurveyRecord(params, true);
+        break;
+      case 'deleteSurveyV2':
+        response = deleteSurveyRecord(params.id || params.timestamp);
         break;
 
       case 'getNotifications':
@@ -3325,7 +3863,8 @@ function setupSheets() {
     { name: CONFIG.SHEETS.TECHNICAL_EXAMINERS, headers: ['id','प्राविधिक परीक्षकको नाम','NEC दर्ता नं.','प्राविधिक परीक्षक तालिम लिएको वर्ष','प्राविधिक परीक्षक प्रमाणपत्र नं.','प्राविधिक परीक्षण गरेका आयोजना','कैफियत','shakha','createdBy','createdAt'] },
     { name: CONFIG.SHEETS.EMPLOYEE_MONITORING, headers: getEmployeeMonitoringHeaders() },
     { name: CONFIG.SHEETS.EMPLOYEE_MONITORING_ITEMS, headers: ['ID', 'MonitoringID', 'Type', 'Name', 'Post', 'Symbol'] },
-    { name: CONFIG.SHEETS.CITIZEN_CHARTER, headers: ['charter_id','monitoring_date','organization','findings','instructions','instruction_date','remarks','created_by','created_at'] },
+    { name: CONFIG.SHEETS.CITIZEN_CHARTER, headers: CITIZEN_CHARTER_HEADERS },
+    { name: CONFIG.SHEETS.SURVEY, headers: SURVEY_HEADERS },
     { name: CONFIG.SHEETS.INVESTIGATIONS, headers: [
       'id','उजुरी दर्ता नं','दर्ता मिति','उजुरकर्ता','विपक्षी','कार्यालय/निकाय','सम्बन्धित मन्त्रालय/निकाय',
       'प्रदेश','जिल्ला','स्थानीय तह/नगर','उजुरीको विवरण','छानविन/अन्वेषण प्रतिवेदन पेश भएको मिति',
@@ -3342,6 +3881,7 @@ function setupSheets() {
 
   const createdSheets = [];
   const addedHeaders = [];
+  const migratedSheets = [];
   sheetsConfig.forEach(cfg => {
     let sh = ss.getSheetByName(cfg.name);
     if (!sh) {
@@ -3350,6 +3890,27 @@ function setupSheets() {
     }
 
     if (cfg.headers && cfg.headers.length) {
+      const isCitizenCharterSheet =
+        normalizeKey(cfg.name) === normalizeKey(CONFIG.SHEETS.CITIZEN_CHARTER);
+      const isSurveySheet =
+        normalizeKey(cfg.name) === normalizeKey(CONFIG.SHEETS.SURVEY);
+      if (isCitizenCharterSheet || isSurveySheet) {
+        const schemaResult = ensureStructuredDataSheetSchema(
+          ss,
+          cfg.name,
+          cfg.headers,
+          isCitizenCharterSheet ? CITIZEN_CHARTER_HEADER_ALIASES : {}
+        );
+        if (!schemaResult.success) throw new Error(schemaResult.message);
+        sh = schemaResult.sheet;
+        if (schemaResult.migrated) {
+          migratedSheets.push({
+            sheet: cfg.name,
+            backupSheet: schemaResult.backupSheet || ''
+          });
+        }
+      }
+
       const lastCol = sh.getLastColumn();
       const existingHeaders = lastCol > 0
         ? sh.getRange(1, 1, 1, lastCol).getValues()[0]
@@ -3359,7 +3920,7 @@ function setupSheets() {
 
       if (!lastCol) {
         sh.getRange(1, 1, 1, cfg.headers.length).setValues([cfg.headers]);
-      } else if (missingHeaders.length) {
+      } else if (missingHeaders.length && !isCitizenCharterSheet) {
         sh.getRange(1, lastCol + 1, 1, missingHeaders.length).setValues([missingHeaders]);
       }
 
@@ -3374,7 +3935,7 @@ function setupSheets() {
         sh.setFrozenRows(1);
       }
 
-      if (missingHeaders.length) {
+      if (missingHeaders.length && !isCitizenCharterSheet) {
         addedHeaders.push({ sheet: cfg.name, headers: missingHeaders });
       }
     }
@@ -3409,6 +3970,7 @@ function setupSheets() {
     spreadsheetId: ss.getId(),
     createdSheets: createdSheets,
     addedHeaders: addedHeaders,
+    migratedSheets: migratedSheets,
     userMigration: userMigration
   };
   log('setupSheets completed:', JSON.stringify(result));
@@ -3416,32 +3978,317 @@ function setupSheets() {
 }
 
 function deleteItemsByMonitoringId(sheet, monitoringId) {
+  const lastColumn = sheet.getLastColumn();
+  if (!lastColumn) return;
   const data = sheet.getDataRange().getValues();
+  const headers = data[0] || [];
+  const monitoringColumn = headers.findIndex(header =>
+    normalizeKey(header) === normalizeKey('MonitoringID')
+  );
+  if (monitoringColumn < 0) throw new Error('MonitoringID column is missing.');
   for (let i = data.length - 1; i >= 1; i--) {
-    if (String(data[i][1]) === String(monitoringId)) {
+    if (String(data[i][monitoringColumn]) === String(monitoringId)) {
       sheet.deleteRow(i + 1);
     }
   }
 }
 
-function saveMonitoringItems(sheet, monitoringId, type, itemsJson) {
-  if (!itemsJson) return;
-  let items = [];
-  try {
-    items = typeof itemsJson === 'string' ? JSON.parse(itemsJson) : itemsJson;
-  } catch (e) { return; }
-  if (!Array.isArray(items)) return;
-
-  items.forEach(item => {
-    sheet.appendRow([
-      Date.now() + Math.floor(Math.random() * 1000),
-      monitoringId,
-      type,
-      item.name || '',
-      item.post || '',
-      item.symbol || ''
-    ]);
+function parseEmployeeMonitoringItems(value, fieldName) {
+  if (value === undefined || value === null || value === '') return [];
+  let items = value;
+  if (typeof value === 'string') {
+    try {
+      items = JSON.parse(value);
+    } catch (error) {
+      throw new Error(fieldName + ' is not valid JSON.');
+    }
+  }
+  if (!Array.isArray(items)) throw new Error(fieldName + ' must be an array.');
+  const parsedItems = items.map(function(item) {
+    if (!item || typeof item !== 'object') {
+      throw new Error(fieldName + ' contains an invalid employee record.');
+    }
+    const employee = {
+      name: String(item.name || item.Name || '').trim(),
+      post: String(item.post || item.Post || '').trim(),
+      symbol: String(item.symbol || item.Symbol || '').trim(),
+      remarks: String(item.remarks || item.Remarks || '').trim()
+    };
+    if (!employee.name) throw new Error(fieldName + ' contains an employee without a name.');
+    return employee;
   });
+  for (let i = 0; i < parsedItems.length; i++) {
+    for (let j = 0; j < i; j++) {
+      if (sameMonitoringEmployee(parsedItems[i], parsedItems[j])) {
+        throw new Error(fieldName + ' contains a duplicate employee.');
+      }
+    }
+  }
+  return parsedItems;
+}
+
+function sameMonitoringEmployee(left, right) {
+  const leftSymbol = String(left.symbol || '').trim().toLowerCase();
+  const rightSymbol = String(right.symbol || '').trim().toLowerCase();
+  if (leftSymbol && rightSymbol) return leftSymbol === rightSymbol;
+  const leftName = String(left.name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const rightName = String(right.name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  if (!leftName || leftName !== rightName) return false;
+  const leftPost = String(left.post || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const rightPost = String(right.post || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  return !leftPost || !rightPost || leftPost === rightPost;
+}
+
+function ensureEmployeeMonitoringItemHeaders(sheet) {
+  const requiredHeaders = getEmployeeMonitoringItemHeaders();
+  const lastColumn = sheet.getLastColumn();
+  const existingHeaders = lastColumn
+    ? sheet.getRange(1, 1, 1, lastColumn).getValues()[0]
+    : [];
+  const existingKeys = new Set(existingHeaders.map(normalizeKey).filter(Boolean));
+  const missingHeaders = requiredHeaders.filter(header => !existingKeys.has(normalizeKey(header)));
+  if (missingHeaders.length) {
+    sheet.getRange(1, lastColumn + 1, 1, missingHeaders.length).setValues([missingHeaders]);
+    sheet.getRange(1, 1, 1, sheet.getLastColumn()).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  return sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+}
+
+function replaceEmployeeMonitoringItems(sheet, monitoringId, groups) {
+  const headers = ensureEmployeeMonitoringItemHeaders(sheet);
+  const columns = {};
+  headers.forEach((header, index) => {
+    columns[normalizeKey(header)] = index;
+  });
+  const monitoringColumn = columns[normalizeKey('MonitoringID')];
+  if (monitoringColumn === undefined) throw new Error('MonitoringID column is missing.');
+
+  const lastRow = sheet.getLastRow();
+  const currentRows = lastRow > 1
+    ? sheet.getRange(2, 1, lastRow - 1, headers.length).getValues()
+    : [];
+  const retainedRows = currentRows.filter(row => String(row[monitoringColumn]) !== String(monitoringId));
+  const nextRows = retainedRows.slice();
+  const expectedRows = [];
+  Object.keys(groups).forEach(type => {
+    groups[type].forEach((employee, index) => {
+      const row = new Array(headers.length).fill('');
+      const values = {
+        id: String(monitoringId) + ':' + type + ':' + String(index + 1),
+        monitoringid: String(monitoringId),
+        type: type,
+        name: employee.name,
+        post: employee.post,
+        symbol: employee.symbol,
+        remarks: employee.remarks
+      };
+      Object.keys(values).forEach(key => {
+        if (columns[normalizeKey(key)] !== undefined) row[columns[normalizeKey(key)]] = values[key];
+      });
+      nextRows.push(row);
+      expectedRows.push(row);
+    });
+  });
+
+  const writeCount = Math.max(currentRows.length, nextRows.length);
+  if (writeCount > 0) {
+    const rowsToWrite = nextRows.concat(
+      Array.from({ length: writeCount - nextRows.length }, () => new Array(headers.length).fill(''))
+    );
+    sheet.getRange(2, 1, writeCount, headers.length).setValues(rowsToWrite);
+  }
+  SpreadsheetApp.flush();
+
+  const savedLastRow = sheet.getLastRow();
+  const savedRows = savedLastRow > 1
+    ? sheet.getRange(2, 1, savedLastRow - 1, headers.length).getValues()
+    : [];
+  const idColumn = columns[normalizeKey('ID')];
+  const savedIds = new Set(savedRows.map(row => String(row[idColumn] || '')));
+  const expectedIds = expectedRows.map(row => String(row[idColumn] || ''));
+  if (expectedIds.some(id => !savedIds.has(id))) {
+    throw new Error('Employee detail rows could not be verified after saving.');
+  }
+  return expectedRows.length;
+}
+
+function captureEmployeeMonitoringRows(sheet, width) {
+  const lastRow = sheet.getLastRow();
+  return {
+    width: width,
+    rows: lastRow > 1
+      ? sheet.getRange(2, 1, lastRow - 1, width).getValues()
+      : []
+  };
+}
+
+function restoreEmployeeMonitoringRows(sheet, snapshot) {
+  const currentRowCount = Math.max(0, sheet.getLastRow() - 1);
+  const rowCount = Math.max(currentRowCount, snapshot.rows.length);
+  if (!rowCount) return;
+
+  const width = Math.max(sheet.getLastColumn(), snapshot.width);
+  sheet.getRange(2, 1, rowCount, width).clearContent();
+  if (snapshot.rows.length) {
+    const restoredRows = snapshot.rows.map(row =>
+      row.concat(new Array(width - row.length).fill(''))
+    );
+    sheet.getRange(2, 1, restoredRows.length, width).setValues(restoredRows);
+  }
+}
+
+function saveEmployeeMonitoringRecord(params) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  let monitoringId = '';
+  let parentSheet = null;
+  let parentSnapshot = null;
+  let itemSheet = null;
+  let itemSnapshot = null;
+  let parentMutationStarted = false;
+  let parentWriteRow = 0;
+  let parentDateTimeFormats = [];
+  try {
+    monitoringId = String(params.ID || params.id || Utilities.getUuid());
+    params.ID = monitoringId;
+    params.id = monitoringId;
+
+    const employeeFields = [
+      'uniformEmployees',
+      'timeEmployees',
+      'previousAbsenceEmployees',
+      'notFoundEmployees'
+    ];
+    const hasEmployeeDetails = employeeFields.some(field =>
+      Object.prototype.hasOwnProperty.call(params, field)
+    );
+    const groups = hasEmployeeDetails
+      ? {
+        uniform: parseEmployeeMonitoringItems(params.uniformEmployees, 'uniformEmployees'),
+        time: parseEmployeeMonitoringItems(params.timeEmployees, 'timeEmployees'),
+        previous_absence: parseEmployeeMonitoringItems(
+          params.previousAbsenceEmployees,
+          'previousAbsenceEmployees'
+        ),
+        not_found: parseEmployeeMonitoringItems(params.notFoundEmployees, 'notFoundEmployees')
+      }
+      : null;
+
+    parentSheet = getSheet(
+      CONFIG.SHEETS.EMPLOYEE_MONITORING,
+      getEmployeeMonitoringHeaders()
+    );
+    if (!parentSheet) throw new Error('कर्मचारी_अनुगमन Sheet भेटिएन।');
+    const parentRow = findRowIndexById(parentSheet, monitoringId, ['ID', 'id']);
+    parentSnapshot = parentRow > 0
+      ? parentSheet.getRange(1, 1, 1, parentSheet.getLastColumn()).getValues()[0]
+      : null;
+    parentWriteRow = parentRow > 0 ? parentRow : parentSheet.getLastRow() + 1;
+    const parentHeaders = parentSheet
+      .getRange(1, 1, 1, parentSheet.getLastColumn())
+      .getValues()[0];
+    [
+      { field: 'date', header: 'मिति' },
+      { field: 'monitoringTime', header: 'monitoringTime' }
+    ].forEach(function(field) {
+      if (!Object.prototype.hasOwnProperty.call(params, field.field)) return;
+      const columnIndex = parentHeaders.findIndex(header =>
+        normalizeKey(header) === normalizeKey(field.header)
+      );
+      if (columnIndex < 0) return;
+      const cell = parentSheet.getRange(parentWriteRow, columnIndex + 1);
+      parentDateTimeFormats.push({
+        column: columnIndex + 1,
+        numberFormat: parentRow > 0 ? cell.getNumberFormat() : ''
+      });
+    });
+
+    if (hasEmployeeDetails) {
+      itemSheet = getSheet(
+        CONFIG.SHEETS.EMPLOYEE_MONITORING_ITEMS,
+        getEmployeeMonitoringItemHeaders()
+      );
+      if (!itemSheet) throw new Error('कर्मचारी_अनुगमन_विवरण Sheet भेटिएन।');
+      const itemHeaders = ensureEmployeeMonitoringItemHeaders(itemSheet);
+      itemSnapshot = captureEmployeeMonitoringRows(itemSheet, itemHeaders.length);
+    }
+
+    let parentResult;
+    parentMutationStarted = true;
+    parentDateTimeFormats.forEach(function(format) {
+      parentSheet.getRange(parentWriteRow, format.column).setNumberFormat('@');
+    });
+    parentResult = saveToSheet(CONFIG.SHEETS.EMPLOYEE_MONITORING, params, 'ID');
+    if (!parentResult.success) {
+      if (parentSnapshot) {
+        parentDateTimeFormats.forEach(function(format) {
+          parentSheet.getRange(parentWriteRow, format.column).setNumberFormat(format.numberFormat);
+        });
+      }
+      return parentResult;
+    }
+
+    let savedDetailCount = null;
+    if (hasEmployeeDetails) {
+      savedDetailCount = replaceEmployeeMonitoringItems(itemSheet, monitoringId, groups);
+    }
+
+    SpreadsheetApp.flush();
+    const savedParent = getSheetData(CONFIG.SHEETS.EMPLOYEE_MONITORING).some(row =>
+      String(row.id || row.ID || '') === monitoringId
+    );
+    if (!savedParent) throw new Error('मुख्य अनुगमन अभिलेख सुरक्षित भएको पुष्टि भएन।');
+
+    return {
+      ...parentResult,
+      success: true,
+      id: monitoringId,
+      detailCount: savedDetailCount
+    };
+  } catch (error) {
+    const message = error && error.message ? error.message : String(error);
+    const rollbackErrors = [];
+
+    if (parentMutationStarted && parentSheet) {
+      try {
+        const row = findRowIndexById(parentSheet, monitoringId, ['ID', 'id']);
+        if (row > 0) {
+          if (parentSnapshot) {
+            const width = parentSheet.getLastColumn();
+            const restoredRow = parentSnapshot.concat(
+              new Array(Math.max(0, width - parentSnapshot.length)).fill('')
+            );
+            parentSheet.getRange(row, 1, 1, width).setValues([restoredRow]);
+          } else {
+            parentSheet.deleteRow(row);
+          }
+        }
+        if (parentSnapshot && row > 0) {
+          parentDateTimeFormats.forEach(function(format) {
+            parentSheet.getRange(row, format.column).setNumberFormat(format.numberFormat);
+          });
+        }
+      } catch (rollbackError) {
+        rollbackErrors.push('मुख्य अभिलेख rollback असफल: ' + String(rollbackError));
+      }
+    }
+
+    if (parentMutationStarted && itemSheet && itemSnapshot) {
+      try {
+        restoreEmployeeMonitoringRows(itemSheet, itemSnapshot);
+      } catch (rollbackError) {
+        rollbackErrors.push('कर्मचारी विवरण rollback असफल: ' + String(rollbackError));
+      }
+    }
+
+    if (rollbackErrors.length) {
+      throw new Error(message + ' ' + rollbackErrors.join(' '));
+    }
+    throw new Error(message);
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ==================== NOTICE MANAGEMENT ====================

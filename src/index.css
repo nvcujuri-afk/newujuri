@@ -119,6 +119,119 @@
   color: var(--nvc-sidebar-bg);
 }
 
+.monitoring-action-button {
+  display: inline-flex;
+  flex-shrink: 0;
+  min-height: 2.25rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.5rem;
+  background: #fff;
+  padding: 0.5rem 0.75rem;
+  color: #1e293b;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.monitoring-toolbar > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.monitoring-toolbar {
+  scrollbar-width: thin;
+  scrollbar-color: #94a3b8 transparent;
+}
+
+.monitoring-action-button:hover:not(:disabled) {
+  background: #f8fafc;
+}
+
+.monitoring-action-button.monitoring-primary,
+.monitoring-action-button.monitoring-primary:hover:not(:disabled) {
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+  color: #fff;
+}
+
+.monitoring-action-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.monitoring-input {
+  display: block;
+  width: 100%;
+  min-height: 2.5rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.5rem;
+  background: #fff;
+  padding: 0.5rem 0.75rem;
+  color: #0f172a;
+  font-size: 0.75rem;
+}
+
+.monitoring-input:focus,
+.monitoring-action-button:focus-visible {
+  border-color: #2563eb;
+  outline: 2px solid rgb(37 99 235 / 20%);
+  outline-offset: 1px;
+}
+
+.time-dress-page .monitoring-input.pl-9 {
+  padding-left: 2.25rem;
+}
+
+.dark .monitoring-action-button {
+  border-color: #334155;
+  background: #0f172a;
+  color: #e2e8f0;
+}
+
+.dark .monitoring-action-button:hover:not(:disabled) {
+  background: #1e293b;
+}
+
+.dark .monitoring-action-button.monitoring-primary,
+.dark .monitoring-action-button.monitoring-primary:hover:not(:disabled) {
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+  color: #fff;
+}
+
+.dark .monitoring-input {
+  border-color: #334155;
+  background: #020617;
+  color: #f1f5f9;
+}
+
+@media print {
+  .time-dress-page button,
+  .time-dress-page input,
+  .time-dress-page select,
+  .time-dress-page .monitoring-action-button {
+    display: none !important;
+  }
+
+  .citizen-charter-page button,
+  .citizen-charter-page input,
+  .citizen-charter-page select,
+  .citizen-charter-page .monitoring-action-button {
+    display: none !important;
+  }
+
+  .time-dress-page section,
+  .time-dress-page > div,
+  .citizen-charter-page section,
+  .citizen-charter-page > div {
+    break-inside: avoid;
+    box-shadow: none !important;
+  }
+}
+
 .app-topbar-dropdown {
   color: #0F172A;
 }

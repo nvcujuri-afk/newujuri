@@ -11,6 +11,7 @@ import {
   formatNotificationFromSheet,
   formatOnlineComplaintFromSheet,
   formatProjectFromSheet,
+  formatSurveyFromSheet,
   formatTechnicalExaminerFromSheet,
   getFromGoogleSheets,
   isUsableSessionToken,
@@ -19,7 +20,7 @@ import {
 } from './services/sheetsApi';
 import type {
   CalendarEvent,
-  CitizenCharter,
+  CitizenCharterMonitoringRecord,
   Complaint,
   ComplaintAssignmentHistory,
   ComplaintStatusHistory,
@@ -32,6 +33,7 @@ import type {
   NotificationItem,
   OnlineComplaint,
   Project,
+  SurveyRecord,
   TechnicalExaminer,
   User,
   UserRole,
@@ -57,10 +59,13 @@ const TechnicalExaminersView = lazy(() =>
   import('./components/OperationsModules').then((m) => ({ default: m.TechnicalExaminersView }))
 );
 const EmployeeMonitoringView = lazy(() =>
-  import('./components/OperationsModules').then((m) => ({ default: m.EmployeeMonitoringView }))
+  import('./components/TimeDressMonitoringView').then((m) => ({ default: m.TimeDressMonitoringView }))
 );
 const CitizenCharterView = lazy(() =>
-  import('./components/OperationsModules').then((m) => ({ default: m.CitizenCharterView }))
+  import('./components/CitizenCharterMonitoringView').then((m) => ({ default: m.CitizenCharterMonitoringView }))
+);
+const SurveyMonitoringView = lazy(() =>
+  import('./components/SurveyMonitoringView').then((m) => ({ default: m.SurveyMonitoringView }))
 );
 const InvestigationsView = lazy(() =>
   import('./components/OperationsModules').then((m) => ({ default: m.InvestigationsView }))
@@ -103,6 +108,16 @@ function mapSheetList<T>(
   return res.value.data
     .map((item) => formatter((item || {}) as Record<string, unknown>))
     .filter((x): x is T => Boolean(x));
+}
+
+function getSheetLoadError(
+  result: PromiseSettledResult<{ success: boolean; message?: string }>,
+  fallback: string
+): string {
+  if (result.status === 'rejected') {
+    return result.reason instanceof Error ? result.reason.message : String(result.reason);
+  }
+  return result.value.message || fallback;
 }
 
 export default function App() {
@@ -167,7 +182,8 @@ export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [examiners, setExaminers] = useState<TechnicalExaminer[]>([]);
   const [empMonitoring, setEmpMonitoring] = useState<EmployeeMonitoringRecord[]>([]);
-  const [charters, setCharters] = useState<CitizenCharter[]>([]);
+  const [charters, setCharters] = useState<CitizenCharterMonitoringRecord[]>([]);
+  const [surveys, setSurveys] = useState<SurveyRecord[]>([]);
   const [investigations, setInvestigations] = useState<Investigation[]>([]);
   const [labTests, setLabTests] = useState<LaboratoryTest[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -234,6 +250,7 @@ export default function App() {
           getFromGoogleSheets('getTechnicalExaminers'),
           getFromGoogleSheets('getEmployeeMonitoring'),
           getFromGoogleSheets('getCitizenCharter'),
+          getFromGoogleSheets('getSurvey'),
           getFromGoogleSheets('getInvestigations'),
           getFromGoogleSheets('getLaboratoryTests'),
           getFromGoogleSheets('getNotifications'),
@@ -256,6 +273,7 @@ export default function App() {
           exmRes,
           empRes,
           ccRes,
+          surveyRes,
           invRes,
           labRes,
           ntfRes,
@@ -314,6 +332,21 @@ export default function App() {
 
         const parsedCharters = mapSheetList(ccRes, formatCitizenCharterFromSheet);
         if (parsedCharters) setCharters(parsedCharters);
+        else {
+          notify(
+            `Citizen Charter Sheet बाट विवरण लोड भएन: ${getSheetLoadError(ccRes, 'अज्ञात त्रुटि')}`,
+            'error'
+          );
+        }
+
+        const parsedSurveys = mapSheetList(surveyRes, formatSurveyFromSheet);
+        if (parsedSurveys) setSurveys(parsedSurveys);
+        else {
+          notify(
+            `Survey Sheet बाट विवरण लोड भएन: ${getSheetLoadError(surveyRes, 'अज्ञात त्रुटि')}`,
+            'error'
+          );
+        }
 
         const parsedInv = mapSheetList(invRes, formatInvestigationFromSheet);
         if (parsedInv) setInvestigations(parsedInv);
@@ -358,6 +391,16 @@ export default function App() {
           );
           setComplaintStatusHistory(
             Array.isArray(historyData.statuses) ? historyData.statuses : []
+          );
+        } else {
+          const error = historyRes.status === 'fulfilled'
+            ? ('message' in historyRes.value ? historyRes.value.message : '')
+            : historyRes.reason instanceof Error
+              ? historyRes.reason.message
+              : String(historyRes.reason);
+          notify(
+            `Assignment तथा Status History लोड भएन${error ? `: ${error}` : '।'}`,
+            'error'
           );
         }
       } catch {
@@ -719,7 +762,12 @@ export default function App() {
     }
   };
 
-  const handleSaveEmpMonitoring = async (record: EmployeeMonitoringRecord, isEdit: boolean) => {
+  const handleSaveEmpMonitoring = async (
+    record: EmployeeMonitoringRecord,
+    isEdit: boolean,
+    options?: { silent?: boolean }
+  ) => {
+    const silent = Boolean(options?.silent);
     const res = await postToGoogleSheets(
       isEdit ? 'updateEmployeeMonitoring' : 'saveEmployeeMonitoring',
       {
@@ -728,14 +776,51 @@ export default function App() {
         createdBy: user?.username || '',
       }
     );
-    if (res.success) {
-      setEmpMonitoring((prev) =>
-        isEdit ? prev.map((r) => (r.id === record.id ? record : r)) : [record, ...prev]
-      );
-      notify('कर्मचारी अनुगमन विवरण सुरक्षित भयो।', 'success');
-    } else {
-      notify(res.message || 'सेभ असफल भयो।', 'error');
+    if (!res.success) {
+      const message = res.message || 'सेभ असफल भयो।';
+      if (!silent) notify(message, 'error');
+      return { success: false, message };
     }
+
+    const savedResult = await getFromGoogleSheets<unknown[]>('getEmployeeMonitoring');
+    const savedRecords = savedResult.success && Array.isArray(savedResult.data)
+      ? savedResult.data
+        .map((item) => formatEmployeeMonitoringFromSheet((item || {}) as Record<string, unknown>))
+        .filter((item): item is EmployeeMonitoringRecord => Boolean(item))
+      : null;
+    const savedRecord = savedRecords?.find((item) => item.id === record.id);
+    const detailFields = [
+      'uniformEmployees',
+      'timeEmployees',
+      'previousAbsenceEmployees',
+      'notFoundEmployees',
+    ] as const;
+    const detailsMatch = Boolean(savedRecord && detailFields.every((field) => {
+      const expected = record[field] || [];
+      const actual = savedRecord[field] || [];
+      return expected.length === actual.length && expected.every((employee, index) => {
+        const savedEmployee = actual[index];
+        return employee.name === savedEmployee.name &&
+          employee.post === savedEmployee.post &&
+          employee.symbol === savedEmployee.symbol &&
+          (employee.remarks || '') === (savedEmployee.remarks || '');
+      });
+    }));
+
+    if (!savedRecord || !detailsMatch) {
+      const message = savedResult.message ||
+        'Google Sheets बाट मुख्य अनुगमन र कर्मचारी विवरण सुरक्षित भएको पुष्टि भएन। रिफ्रेस गरेर पुनः जाँच गर्नुहोस्।';
+      if (!silent) notify(message, 'error');
+      return { success: false, message };
+    }
+
+    setEmpMonitoring((prev) =>
+      isEdit
+        ? prev.map((item) => item.id === savedRecord.id ? savedRecord : item)
+        : [savedRecord, ...prev.filter((item) => item.id !== savedRecord.id)]
+    );
+    if (!silent) notify('समय/पोशाक अनुगमन विवरण सुरक्षित भयो।', 'success');
+    return { success: true };
   };
 
   const handleDeleteEmpMonitoring = async (id: string) => {
@@ -743,21 +828,99 @@ export default function App() {
     if (res.success) {
       setEmpMonitoring((prev) => prev.filter((r) => r.id !== id));
       notify('अभिलेख हटाइयो।', 'success');
+      return true;
     }
+    notify(res.message || 'अभिलेख हटाउन सकिएन।', 'error');
+    return false;
   };
 
-  const handleSaveCharter = async (item: CitizenCharter) => {
-    const res = await postToGoogleSheets('saveCitizenCharter', {
-      ...item,
-      charter_id: item.id,
-      created_by: user?.username || '',
-    });
-    if (res.success) {
-      setCharters((prev) => [item, ...prev]);
-      notify('नागरिक बडापत्र अनुगमन सुरक्षित भयो।', 'success');
-    } else {
-      notify(res.message || 'सेभ असफल भयो।', 'error');
+  const handleSaveCharter = async (item: CitizenCharterMonitoringRecord) => {
+    const res = await postToGoogleSheets('saveCitizenCharterV2', { ...item });
+    if (!res.success) {
+      notify(res.message || 'नागरिक बडापत्र अनुगमन सुरक्षित गर्न सकिएन।', 'error');
+      return false;
     }
+
+    const savedResult = await getFromGoogleSheets<unknown[]>('getCitizenCharter');
+    const savedRecords = savedResult.success && Array.isArray(savedResult.data)
+      ? savedResult.data
+        .map((row) => formatCitizenCharterFromSheet((row || {}) as Record<string, unknown>))
+        .filter((record): record is CitizenCharterMonitoringRecord => Boolean(record))
+      : null;
+    if (!savedRecords || !savedRecords.some((record) => record.timestamp === item.timestamp)) {
+      notify(
+        savedResult.message || 'Google Sheets बाट सुरक्षित भएको नागरिक बडापत्र अभिलेख पुष्टि भएन।',
+        'error'
+      );
+      return false;
+    }
+    setCharters(savedRecords);
+    notify('नागरिक बडापत्र अनुगमन सुरक्षित भयो।', 'success');
+    return true;
+  };
+
+  const handleDeleteCharter = async (timestamp: string) => {
+    const res = await postToGoogleSheets('deleteCitizenCharterV2', { id: timestamp });
+    if (res.success) {
+      setCharters((prev) => prev.filter((record) => record.timestamp !== timestamp));
+      notify('नागरिक बडापत्र अनुगमन हटाइयो।', 'success');
+      return true;
+    }
+    notify(res.message || 'अनुगमन विवरण हटाउन सकिएन।', 'error');
+    return false;
+  };
+
+  const handleSaveSurvey = async (item: SurveyRecord, isEdit: boolean) => {
+    const res = await postToGoogleSheets(
+      isEdit ? 'updateSurveyV2' : 'saveSurveyV2',
+      { ...item }
+    );
+    if (!res.success) {
+      notify(res.message || 'सर्वेक्षण सुरक्षित गर्न सकिएन।', 'error');
+      return false;
+    }
+
+    const savedResult = await getFromGoogleSheets<unknown[]>('getSurvey');
+    const savedRecords = savedResult.success && Array.isArray(savedResult.data)
+      ? savedResult.data
+        .map((row) => formatSurveyFromSheet((row || {}) as Record<string, unknown>))
+        .filter((record): record is SurveyRecord => Boolean(record))
+      : null;
+    if (!savedRecords || !savedRecords.some((record) => record.timestamp === item.timestamp)) {
+      notify(
+        savedResult.message || 'Google Sheets बाट सुरक्षित भएको सर्वेक्षण अभिलेख पुष्टि भएन।',
+        'error'
+      );
+      return false;
+    }
+    setSurveys(savedRecords);
+    notify('सेवाग्राही सर्वेक्षण सुरक्षित भयो।', 'success');
+    return true;
+  };
+
+  const handleDeleteSurvey = async (timestamp: string) => {
+    const res = await postToGoogleSheets('deleteSurveyV2', { id: timestamp });
+    if (res.success) {
+      setSurveys((prev) => prev.filter((record) => record.timestamp !== timestamp));
+      notify('सर्वेक्षण अभिलेख हटाइयो।', 'success');
+      return true;
+    }
+    notify(res.message || 'सर्वेक्षण अभिलेख हटाउन सकिएन।', 'error');
+    return false;
+  };
+
+  const handleRefreshSurveys = async () => {
+    const res = await getFromGoogleSheets<unknown[]>('getSurvey');
+    if (!res.success || !Array.isArray(res.data)) {
+      notify(res.message || 'Survey Sheet बाट विवरण पुनः लोड गर्न सकिएन।', 'error');
+      return;
+    }
+    setSurveys(
+      res.data
+        .map((row) => formatSurveyFromSheet((row || {}) as Record<string, unknown>))
+        .filter((record): record is SurveyRecord => Boolean(record))
+    );
+    notify('सर्वेक्षण विवरण ताजा गरियो।', 'success');
   };
 
   const handleSaveInvestigation = async (item: Investigation, isEdit: boolean) => {
@@ -1111,11 +1274,30 @@ export default function App() {
               initialMonthFilter={monitoringMonthPreset}
               onSave={handleSaveEmpMonitoring}
               onDelete={handleDeleteEmpMonitoring}
+              onRefresh={() => void loadAllData(user)}
             />
           )}
 
           {activeTab === 'citizen_charter' && (
-            <CitizenCharterView charters={charters} onSave={handleSaveCharter} />
+            <CitizenCharterView
+              charters={charters}
+              user={user}
+              onSave={handleSaveCharter}
+              onDelete={handleDeleteCharter}
+              onRefresh={() => {
+                if (user) void loadAllData(user);
+              }}
+            />
+          )}
+
+          {activeTab === 'service_survey' && (
+            <SurveyMonitoringView
+              surveys={surveys}
+              user={user}
+              onSave={handleSaveSurvey}
+              onDelete={handleDeleteSurvey}
+              onRefresh={() => void handleRefreshSurveys()}
+            />
           )}
 
           {activeTab === 'investigations' && (

@@ -85,7 +85,7 @@ export function UsersView({
             प्रणाली प्रयोगकर्ता खाता व्यवस्थापन
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            केन्द्र प्रशासक, महाशाखा र शाखा प्रयोगकर्ताहरूको भूमिका तथा पहुँच व्यवस्थापन
+            केन्द्र एडमिन, महाशाखा र शाखा प्रयोगकर्ताहरूको भूमिका तथा पहुँच व्यवस्थापन
           </p>
         </div>
         <button
@@ -124,7 +124,7 @@ export function UsersView({
                   </td>
                   <td className="px-4 py-3">
                     {u.role === 'admin'
-                      ? 'प्रशासक'
+                      ? 'एडमिन'
                       : u.role === 'mahashakha'
                         ? 'महाशाखा'
                         : u.role === 'officer'
@@ -186,7 +186,7 @@ export function UsersView({
                 <option value="shakha">शाखा</option>
                 <option value="mahashakha">महाशाखा</option>
                 <option value="officer">अधिकृत</option>
-                <option value="admin">प्रशासक (Admin)</option>
+                <option value="admin">एडमिन (Admin)</option>
               </select>
             </div>
             <div>
@@ -346,9 +346,9 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   deleteProject: 'प्राविधिक परीक्षण मेटाइयो',
   saveTechnicalExaminer: 'प्राविधिक परीक्षक थपियो',
   deleteTechnicalExaminer: 'प्राविधिक परीक्षक मेटाइयो',
-  saveEmployeeMonitoring: 'कार्यालय अनुगमन दर्ता',
-  updateEmployeeMonitoring: 'कार्यालय अनुगमन अद्यावधिक',
-  deleteEmployeeMonitoring: 'कार्यालय अनुगमन मेटाइयो',
+  saveEmployeeMonitoring: 'समय/पोशाक अनुगमन दर्ता',
+  updateEmployeeMonitoring: 'समय/पोशाक अनुगमन अद्यावधिक',
+  deleteEmployeeMonitoring: 'समय/पोशाक अनुगमन मेटाइयो',
   saveInvestigation: 'छानविन दर्ता',
   updateInvestigation: 'छानविन अद्यावधिक',
   deleteInvestigation: 'छानविन मेटाइयो',
@@ -479,7 +479,7 @@ export function AuditLogsView({
                     <p className="text-[11px] text-slate-500">{entry.username}</p>
                   </td>
                   <td className="max-w-[200px] px-4 py-3 text-slate-600 dark:text-slate-300">
-                    <p>{entry.role === 'admin' ? 'प्रशासक' : entry.role === 'mahashakha' ? 'महाशाखा' : entry.role || '-'}</p>
+                    <p>{entry.role === 'admin' ? 'एडमिन' : entry.role === 'mahashakha' ? 'महाशाखा' : entry.role || '-'}</p>
                     <p className="truncate text-[11px] text-slate-500">{entry.shakha || entry.mahashakha || '-'}</p>
                   </td>
                   <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-200">
@@ -632,7 +632,7 @@ export function SettingsView({
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">भूमिका / शाखा:</span>
-            <span>{user.shakha || user.mahashakha || 'केन्द्र प्रशासक'}</span>
+            <span>{user.shakha || user.mahashakha || 'केन्द्र एडमिन'}</span>
           </div>
         </div>
 
