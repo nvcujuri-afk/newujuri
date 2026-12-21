@@ -640,9 +640,9 @@ export function DashboardLayout({
                       return visibleNotifs.map((n) => {
                         const badgeClass =
                           n.severity === 'critical'
-                            ? 'border-l-4 border-l-rose-600 bg-rose-50/70 dark:bg-rose-950/30'
+                            ? 'bg-rose-50/70 dark:bg-rose-950/30'
                             : n.severity === 'warning'
-                              ? 'border-l-4 border-l-amber-500 bg-amber-50/70 dark:bg-amber-950/30'
+                              ? 'bg-amber-50/70 dark:bg-amber-950/30'
                               : 'bg-slate-50 dark:bg-slate-950';
                         return (
                           <button

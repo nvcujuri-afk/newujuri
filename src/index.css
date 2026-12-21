@@ -1,6 +1,10 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+button {
+  border-radius: 4px;
+}
+
 @layer base {
   html {
     font-family: 'Plus Jakarta Sans', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
@@ -59,6 +63,7 @@
 
 .app-sidebar-nav-item-active {
   background-color: var(--nvc-nav-active-bg);
+  border-radius: 4px;
   color: var(--nvc-nav-active-text);
   font-weight: 600;
 }
@@ -152,8 +157,8 @@
 
 .monitoring-action-button.monitoring-primary,
 .monitoring-action-button.monitoring-primary:hover:not(:disabled) {
-  border-color: #1d4ed8;
-  background: #1d4ed8;
+  border-color: #39A83F;
+  background: #39A83F;
   color: #fff;
 }
 
@@ -197,8 +202,8 @@
 
 .dark .monitoring-action-button.monitoring-primary,
 .dark .monitoring-action-button.monitoring-primary:hover:not(:disabled) {
-  border-color: #1d4ed8;
-  background: #1d4ed8;
+  border-color: #39A83F;
+  background: #39A83F;
   color: #fff;
 }
 
@@ -238,6 +243,18 @@
 
 .dark .app-topbar-dropdown {
   color: #F1F5F9;
+}
+
+button[class~="bg-blue-600"],
+button[class~="bg-blue-700"],
+button[class~="bg-blue-800"],
+button[class~="bg-blue-900"],
+button[class~="bg-blue-600"]:hover,
+button[class~="bg-blue-700"]:hover,
+button[class~="bg-blue-800"]:hover,
+button[class~="bg-blue-900"]:hover {
+  border-color: #39A83F;
+  background-color: #39A83F;
 }
 
 /* Custom subtle scrollbars */
