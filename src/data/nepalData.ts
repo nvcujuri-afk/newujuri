@@ -224,11 +224,57 @@ export const PROVINCES: Record<number, string> = {
   7: 'सुदूरपश्चिम प्रदेश',
 };
 
+export const LOCATION_NAME_ALIASES = {
+  districts: {
+    'बागलुङ': 'बागलुङ',
+    'बाग्लुङ': 'बागलुङ',
+  },
+  provinces: {
+    'कोशी': 'कोशी प्रदेश',
+    'कोशी प्रदेश': 'कोशी प्रदेश',
+    'मधेश': 'मधेश प्रदेश',
+    'मधेश प्रदेश': 'मधेश प्रदेश',
+    'मधेस': 'मधेश प्रदेश',
+    'मधेस प्रदेश': 'मधेश प्रदेश',
+    'बागमती': 'बागमती प्रदेश',
+    'बागमती प्रदेश': 'बागमती प्रदेश',
+    'बाग्मती': 'बागमती प्रदेश',
+    'बाग्मती प्रदेश': 'बागमती प्रदेश',
+    'गण्डकी': 'गण्डकी प्रदेश',
+    'गण्डकी प्रदेश': 'गण्डकी प्रदेश',
+    'लुम्बिनी': 'लुम्बिनी प्रदेश',
+    'लुम्बिनी प्रदेश': 'लुम्बिनी प्रदेश',
+    'कर्णाली': 'कर्णाली प्रदेश',
+    'कर्णाली प्रदेश': 'कर्णाली प्रदेश',
+    'सुदूरपश्चिम': 'सुदूरपश्चिम प्रदेश',
+    'सुदूरपश्चिम प्रदेश': 'सुदूरपश्चिम प्रदेश',
+    'सुदूर पश्चिम': 'सुदूरपश्चिम प्रदेश',
+    'सुदूर पश्चिम प्रदेश': 'सुदूरपश्चिम प्रदेश',
+  },
+} as const;
+
+export type LocationNameType = 'district' | 'province';
+
+export function normalizeLocationName(
+  raw: string | number | null | undefined,
+  type: LocationNameType
+): string {
+  if (raw === null || raw === undefined) return '';
+  const clean = String(raw).normalize('NFC').trim().replace(/\s+/gu, ' ');
+  if (!clean) return '';
+  const aliases = type === 'district'
+    ? LOCATION_NAME_ALIASES.districts
+    : LOCATION_NAME_ALIASES.provinces;
+  return Object.prototype.hasOwnProperty.call(aliases, clean)
+    ? aliases[clean as keyof typeof aliases]
+    : clean;
+}
+
 export const DISTRICTS_BY_PROVINCE: Record<number, string[]> = {
   1: ['इलाम', 'झापा', 'ताप्लेजुङ', 'पाँचथर', 'ओखलढुङ्गा', 'खोटाङ', 'सोलुखुम्बु', 'सुनसरी', 'तेह्रथुम', 'संखुवासभा', 'भोजपुर', 'धनकुटा', 'मोरङ', 'उदयपुर'],
   2: ['सप्तरी', 'सिरहा', 'धनुषा', 'महोत्तरी', 'सर्लाही', 'रौतहट', 'बारा', 'पर्सा'],
   3: ['सिन्धुपाल्चोक', 'चितवन', 'मकवानपुर', 'भक्तपुर', 'ललितपुर', 'काठमाडौं', 'नुवाकोट', 'रसुवा', 'धादिङ', 'काभ्रेपलाञ्चोक', 'सिन्धुली', 'रामेछाप', 'दोलखा'],
-  4: ['गोरखा', 'कास्की', 'तनहुँ', 'लमजुङ', 'स्याङ्जा', 'मनाङ', 'मुस्ताङ', 'बाग्लुङ', 'पर्वत', 'म्याग्दी', 'नवलपरासी (बर्दघाट सुस्ता पूर्व)'],
+  4: ['गोरखा', 'कास्की', 'तनहुँ', 'लमजुङ', 'स्याङ्जा', 'मनाङ', 'मुस्ताङ', 'बागलुङ', 'पर्वत', 'म्याग्दी', 'नवलपरासी (बर्दघाट सुस्ता पूर्व)'],
   5: ['गुल्मी', 'पाल्पा', 'रुपन्देही', 'कपिलवस्तु', 'नवलपरासी (बर्दघाट सुस्ता पश्चिम)', 'अर्घाखाँची', 'बाँके', 'बर्दिया', 'दाङ', 'रुकुम (पूर्व)', 'रोल्पा', 'प्युठान'],
   6: ['कालिकोट', 'दैलेख', 'जाजरकोट', 'डोल्पा', 'हुम्ला', 'जुम्ला', 'मुगु', 'रुकुम (पश्चिम)', 'सल्यान', 'सुर्खेत'],
   7: ['कैलाली', 'अछाम', 'डोटी', 'बझाङ', 'बाजुरा', 'दार्चुला', 'डडेल्धुरा', 'बैतडी', 'कञ्चनपुर'],
@@ -277,7 +323,7 @@ export const MUNICIPALITIES_BY_PROVINCE: Record<number, Record<string, string[]>
     'सिन्धुपाल्चोक': ['बलेफी', 'बाह्रबिसे', 'भोटेकोशी', 'चौतारा साँगाचोकगढी', 'हेलम्बु', 'इन्द्रावती', 'जुगल', 'लिसाङ्खु', 'मेलम्ची', 'पाँचपोखरी थाङ्पाल', 'सुनकोशी', 'त्रिपुरासुन्दरी'],
   },
   4: {
-    'बाग्लुङ': ['बडिगाड', 'बाग्लुङ', 'बरेङ', 'ढोरपाटन', 'गलकोट', 'जैमुनी', 'कान्ठेखोला', 'निसिखोला', 'तमान खोला', 'तारा खोला'],
+    'बागलुङ': ['बडिगाड', 'बाग्लुङ', 'बरेङ', 'ढोरपाटन', 'गलकोट', 'जैमुनी', 'कान्ठेखोला', 'निसिखोला', 'तमान खोला', 'तारा खोला'],
     'गोरखा': ['आरुघाट', 'अजिरकोट', 'बारपाक सुलिकोट', 'भीमसेनथापा', 'चुम नुब्रि', 'धार्चे', 'गण्डकी', 'गोरखा', 'पालुङटार', 'सहिद लखन', 'सिरञ्चोक'],
     'कास्की': ['अन्नपूर्ण', 'माछापुच्छ्रे', 'माडी', 'पोखरा', 'रुपा'],
     'लमजुङ': ['बेशिशहर', 'दोर्दी', 'दूधपोखरी', 'क्वालासोथर', 'मध्यनेपाल', 'मर्स्याङ्दी', 'रैनास', 'सुन्दरबजार'],
@@ -373,7 +419,7 @@ export const DISTRICT_COORDINATES: Record<string, [number, number]> = {
   'पर्वत': [28.2167, 83.7167],
   'स्याङ्जा': [28.0, 83.8],
   'म्याग्दी': [28.35, 83.5667],
-  'बाग्लुङ': [28.2667, 83.6],
+  'बागलुङ': [28.2667, 83.6],
   'नवलपरासी (बर्दघाट सुस्ता पूर्व)': [27.6, 84.1],
   'नवलपरासी (बर्दघाट सुस्ता पश्चिम)': [27.53, 83.67],
   'रुपन्देही': [27.5017, 83.4533],
@@ -420,7 +466,7 @@ export const DISTRICT_NAME_MAP: Record<string, string> = {
   PARSA: 'पर्सा',
   KATHMANDU: 'काठमाडौं',
   PARBAT: 'पर्वत',
-  BAGLUNG: 'बाग्लुङ',
+  BAGLUNG: 'बागलुङ',
   NAWALPARASI: 'नवलपरासी (बर्दघाट सुस्ता पूर्व)',
   PARASI: 'नवलपरासी (बर्दघाट सुस्ता पश्चिम)',
   NAWALPUR: 'नवलपरासी (बर्दघाट सुस्ता पूर्व)',
@@ -496,21 +542,59 @@ export const DISTRICT_NAME_MAP: Record<string, string> = {
 };
 
 export function normalizeDistrictName(raw?: string | null): string {
-  if (!raw) return '';
-  const clean = String(raw).trim().replace(/\s+/g, ' ');
-  if (DISTRICT_COORDINATES[clean]) return clean;
-  if (clean === 'ओखलढुंगा') return 'ओखलढुङ्गा';
-  const upper = clean.toUpperCase();
+  const clean = normalizeLocationName(raw, 'district');
+  if (!clean) return '';
+  const districtName = clean.replace(/\s+(?:जिल्ला|district)$/iu, '').trim();
+  const alias: string | undefined =
+    LOCATION_NAME_ALIASES.districts[districtName as keyof typeof LOCATION_NAME_ALIASES.districts];
+  const normalized = alias || districtName;
+  if (DISTRICT_COORDINATES[normalized]) return normalized;
+  if (normalized === 'ओखलढुंगा') return 'ओखलढुङ्गा';
+  const upper = normalized.toUpperCase();
   if (DISTRICT_NAME_MAP[upper]) return DISTRICT_NAME_MAP[upper];
-  // Partial match against known districts
-  const districts = Object.keys(DISTRICT_COORDINATES);
-  const found = districts.find((d) => clean.includes(d) || d.includes(clean));
-  return found || '';
+  return clean;
+}
+
+export function getDistrictId(raw?: string | null): string | null {
+  const normalized = normalizeDistrictName(raw);
+  if (!normalized) return null;
+  return Object.entries(DISTRICT_NAME_MAP)
+    .find(([, district]) => district === normalized)?.[0] || null;
+}
+
+export function getProvinceId(raw?: string | number | null): number | null {
+  const normalized = normalizeProvinceName(raw);
+  if (!normalized) return null;
+  const entry = Object.entries(PROVINCES).find(([, province]) => province === normalized);
+  return entry ? Number(entry[0]) : null;
+}
+
+export function validateDistrictProvinceMapping(
+  district?: string | null,
+  province?: string | number | null
+): boolean {
+  const districtId = getDistrictId(district);
+  const provinceId = getProvinceId(province);
+  return districtId !== null &&
+    provinceId !== null &&
+    getProvinceForDistrict(district) === PROVINCES[provinceId];
+}
+
+export function matchesLocationName(
+  query: string,
+  district?: string | null,
+  province?: string | number | null
+): boolean {
+  const districtId = getDistrictId(query);
+  if (districtId && getDistrictId(district) === districtId) return true;
+  const provinceId = getProvinceId(query);
+  return provinceId !== null &&
+    getProvinceId(getCanonicalProvinceName(province, district)) === provinceId;
 }
 
 export function getProvinceForDistrict(district?: string | null): string {
   const norm = normalizeDistrictName(district);
-  if (!norm) return '';
+  if (!getDistrictId(norm)) return '';
   for (const [provId, list] of Object.entries(DISTRICTS_BY_PROVINCE)) {
     if (list.includes(norm)) {
       return PROVINCES[Number(provId)] || '';
@@ -519,20 +603,21 @@ export function getProvinceForDistrict(district?: string | null): string {
   return '';
 }
 
+export function getCanonicalProvinceName(
+  province?: string | number | null,
+  district?: string | null
+): string {
+  return getProvinceForDistrict(district) || normalizeProvinceName(province);
+}
+
 export function normalizeProvinceName(raw?: string | number | null): string {
-  if (raw === null || raw === undefined) return '';
-  const v = String(raw).trim();
-  if (!v) return '';
-  const num = Number(v);
+  const normalized = normalizeLocationName(raw, 'province');
+  if (!normalized) return '';
+  const num = Number(normalized);
   if (!Number.isNaN(num) && PROVINCES[num]) return PROVINCES[num];
-  if (/कोशी/.test(v)) return PROVINCES[1];
-  if (/मधेश|मधेस/.test(v)) return PROVINCES[2];
-  if (/बागमती/.test(v)) return PROVINCES[3];
-  if (/गण्डकी/.test(v)) return PROVINCES[4];
-  if (/लुम्बिनी/.test(v)) return PROVINCES[5];
-  if (/कर्णाली/.test(v)) return PROVINCES[6];
-  if (/सुदूर/.test(v)) return PROVINCES[7];
-  return v;
+  return LOCATION_NAME_ALIASES.provinces[
+    normalized as keyof typeof LOCATION_NAME_ALIASES.provinces
+  ] || normalized;
 }
 
 export interface LawRule {

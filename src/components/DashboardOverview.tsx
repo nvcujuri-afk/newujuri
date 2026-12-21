@@ -36,7 +36,7 @@ import {
   latinToDevanagari,
   normalizeDateToBSISO,
 } from '../utils/nepaliCalendar';
-import { canAccessTechnicalModules } from '../data/nepalData';
+import { canAccessTechnicalModules, normalizeDistrictName } from '../data/nepalData';
 import { classifyComplaintCategory } from '../utils/complaintCategory';
 import {
   calculateResolvedComplaintCount,
@@ -390,7 +390,8 @@ export function DashboardOverview({
   const topHotspots = useMemo(() => {
     const map: Record<string, number> = {};
     complaints.forEach((c) => {
-      if (c.district) map[c.district] = (map[c.district] || 0) + 1;
+      const district = normalizeDistrictName(c.district);
+      if (district) map[district] = (map[district] || 0) + 1;
     });
     return Object.entries(map)
       .sort((a, b) => b[1] - a[1])

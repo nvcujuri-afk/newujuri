@@ -5,6 +5,7 @@ import {
   normalizeDistrictName,
   normalizeProvinceName,
   PROVINCES,
+  validateDistrictProvinceMapping,
 } from '../data/nepalData';
 import {
   DAYS_IN_BS_MONTH,
@@ -417,7 +418,11 @@ export function parseEmployeeMonitoringImportRows(
     const districtProvince = getProvinceForDistrict(record.district);
     if (record.district && !districtProvince) {
       addIssue(group, issues, firstRow, 'जिल्ला', 'नेपालको मान्य जिल्ला छान्नुहोस्।');
-    } else if (districtProvince && record.province && districtProvince !== record.province) {
+    } else if (
+      districtProvince &&
+      record.province &&
+      !validateDistrictProvinceMapping(record.district, record.province)
+    ) {
       addIssue(group, issues, firstRow, 'जिल्ला', 'जिल्ला चयन गरिएको प्रदेशसँग मेल खाँदैन।');
     }
 

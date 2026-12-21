@@ -17,10 +17,15 @@ import {
   MUNICIPALITIES_BY_PROVINCE,
   PROVINCES,
   SHAKHA,
+  getCanonicalProvinceName,
+  matchesLocationName,
+  normalizeDistrictName,
+  normalizeProvinceName,
 } from '../data/nepalData';
 import type {
   CitizenCharter,
   EmployeeMonitoringRecord,
+  FiscalYearFilter,
   Investigation,
   LaboratoryTest,
   MonitoringEmployeeEntry,
@@ -32,9 +37,11 @@ import type {
 import { exportRecordsToExcel, statusLabelNepali } from '../utils/exportUtils';
 import {
   formatBSDateDisplay,
+  FISCAL_YEAR_OPTIONS,
+  getFiscalYearFromBSDate,
   getCurrentNepaliDate,
   latinToDevanagari,
-  normalizeDateToBSISO,
+  matchesFiscalYear,
 } from '../utils/nepaliCalendar';
 import { EmptyState, Modal, NepaliDatePicker, StatusLabel } from './ui/Primitives';
 
@@ -742,7 +749,12 @@ export function EmployeeMonitoringView({
   onDelete: (id: string) => Promise<void>;
 }) {
   const [search, setSearch] = useState('');
-  const [monthFilter, setMonthFilter] = useState(initialMonthFilter);
+  const [fiscalYearFilter, setFiscalYearFilter] = useState<FiscalYearFilter>(() => {
+    const presetYear = initialMonthFilter
+      ? getFiscalYearFromBSDate(`${initialMonthFilter}-01`)
+      : '';
+    return FISCAL_YEAR_OPTIONS.find((option) => option.value === presetYear)?.value || 'all';
+  });
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<EmployeeMonitoringRecord | null>(null);
   const [saving, setSaving] = useState(false);
@@ -769,15 +781,13 @@ export function EmployeeMonitoringView({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return records.filter((record) => {
-      if (monthFilter && !normalizeDateToBSISO(record.date).startsWith(monthFilter)) {
-        return false;
-      }
+      if (!matchesFiscalYear(record.date, fiscalYearFilter)) return false;
       if (!q) return true;
-      return `${record.officeName} ${record.district || ''} ${record.province || ''} ${record.remarks || ''}`
-        .toLowerCase()
-        .includes(q);
+      const haystack = `${record.officeName} ${record.district || ''} ${normalizeDistrictName(record.district)} ${record.province || ''} ${getCanonicalProvinceName(record.province, record.district)} ${record.remarks || ''}`
+        .toLocaleLowerCase();
+      return haystack.includes(q) || matchesLocationName(q, record.district, record.province);
     });
-  }, [records, search, monthFilter]);
+  }, [records, search, fiscalYearFilter]);
 
   const openNew = () => {
     setEditing(null);
@@ -821,8 +831,9 @@ export function EmployeeMonitoringView({
   };
 
   const districtOptions = DISTRICTS_BY_PROVINCE[provinceCode] || [];
+  const normalizedFormDistrict = normalizeDistrictName(form.district);
   const localLevelOptions =
-    (form.district && MUNICIPALITIES_BY_PROVINCE[provinceCode]?.[form.district]) || [];
+    (normalizedFormDistrict && MUNICIPALITIES_BY_PROVINCE[provinceCode]?.[normalizedFormDistrict]) || [];
 
   return (
     <div className="space-y-4">
@@ -837,14 +848,18 @@ export function EmployeeMonitoringView({
             className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm dark:border-slate-700 dark:bg-slate-950"
           />
         </div>
-        {monthFilter && (
-          <div className="flex items-center gap-2 rounded-md bg-blue-50 px-2.5 py-1.5 text-[11px] text-blue-800 dark:bg-blue-950/40 dark:text-blue-300">
-            <span>महिनाको फिल्टर: {latinToDevanagari(monthFilter.replace('-', '/'))}</span>
-            <button type="button" onClick={() => setMonthFilter('')} className="font-semibold underline">
-              हटाउनुहोस्
-            </button>
-          </div>
-        )}
+        <label className="space-y-1 text-[11px] font-medium text-slate-500">
+          आर्थिक वर्ष
+          <select
+            value={fiscalYearFilter}
+            onChange={(event) => setFiscalYearFilter(event.target.value as FiscalYearFilter)}
+            className="monitoring-input min-w-40"
+          >
+            {FISCAL_YEAR_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+        </label>
         <button
           type="button"
           onClick={openNew}
@@ -911,7 +926,7 @@ export function EmployeeMonitoringView({
                           onClick={() => {
                             setEditing(rec);
                             const pEntry = Object.entries(PROVINCES).find(
-                              ([, name]) => name === rec.province
+                              ([, name]) => name === normalizeProvinceName(rec.province)
                             );
                             setProvinceCode(pEntry ? Number(pEntry[0]) : 3);
                             setForm({ ...rec });
@@ -985,7 +1000,7 @@ export function EmployeeMonitoringView({
             <div>
               <label className="mb-1 block text-xs font-medium">जिल्ला</label>
               <select
-                value={form.district || ''}
+                value={normalizedFormDistrict}
                 onChange={(e) => setForm({ ...form, district: e.target.value, localLevel: '' })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
               >
@@ -1326,11 +1341,11 @@ export function InvestigationsView({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return investigations;
-    return investigations.filter((inv) =>
-      `${inv.complaintRegNo} ${inv.complainant} ${inv.accused} ${inv.office} ${inv.complaintDescription}`
-        .toLowerCase()
-        .includes(q)
-    );
+    return investigations.filter((inv) => {
+      const haystack = `${inv.complaintRegNo} ${inv.complainant} ${inv.accused} ${inv.office} ${inv.complaintDescription} ${inv.district || ''} ${normalizeDistrictName(inv.district)} ${getCanonicalProvinceName(inv.province, inv.district)}`
+        .toLowerCase();
+      return haystack.includes(q) || matchesLocationName(q, inv.district, inv.province);
+    });
   }, [investigations, search]);
 
   const openNew = () => {

@@ -1,5 +1,5 @@
 import type { CitizenCharterMonitoringRecord } from '../types/nvc';
-import { normalizeDistrictName } from './nepalData';
+import { getCanonicalProvinceName, normalizeDistrictName } from './nepalData';
 import { devanagariToLatin, normalizeDateToBSISO } from '../utils/nepaliCalendar';
 
 export const CITIZEN_CHARTER_COLUMNS = [
@@ -120,11 +120,50 @@ export const CITIZEN_CHARTER_FACILITIES = [
   { key: 'f_10', label: 'Website, Social Media' },
 ] as const;
 
+export const CITIZEN_CHARTER_WEBSITE_SOCIAL_MEDIA_KEY: (typeof CITIZEN_CHARTER_FACILITIES)[number]['key'] = 'f_10';
+
 export const CITIZEN_CHARTER_FACILITY_OPTIONS = [
   'छ / अध्यावधिक',
   'छैन',
   'सामान्य',
 ] as const;
+
+export function getCitizenCharterFacilityOptionLabel(
+  facilityKey: (typeof CITIZEN_CHARTER_FACILITIES)[number]['key'],
+  option: (typeof CITIZEN_CHARTER_FACILITY_OPTIONS)[number]
+): string {
+  if (option !== CITIZEN_CHARTER_FACILITY_OPTIONS[0]) return option;
+  return facilityKey === CITIZEN_CHARTER_WEBSITE_SOCIAL_MEDIA_KEY ? 'छ/अद्यावधिक' : 'छ';
+}
+
+export type CitizenCharterFacilityAnswerCategory =
+  | 'positive'
+  | 'negative'
+  | 'partial'
+  | 'not_applicable'
+  | 'missing'
+  | 'invalid';
+
+export function normalizeCitizenCharterFacilityAnswer(
+  value: unknown
+): CitizenCharterFacilityAnswerCategory {
+  if (value === null || value === undefined) return 'missing';
+  if (typeof value !== 'string') return 'invalid';
+
+  const normalized = value
+    .normalize('NFC')
+    .trim()
+    .replace(/\s+/gu, ' ')
+    .replace(/\s*\/\s*/gu, '/')
+    .toLocaleLowerCase();
+  if (!normalized) return 'missing';
+
+  if (['छ', 'छ/अद्यावधिक', 'छ/अध्यावधिक'].includes(normalized)) return 'positive';
+  if (normalized === 'छैन') return 'negative';
+  if (normalized === 'सामान्य') return 'partial';
+  if (normalized === 'छैन/लागू हुँदैन' || normalized === 'लागू हुँदैन') return 'not_applicable';
+  return 'invalid';
+}
 
 export const CITIZEN_CHARTER_IMPLEMENTATION_STATUSES = [
   'सुरु नभएको',
@@ -326,7 +365,7 @@ export function getLatestCitizenCharterStaffingByOffice(
     const figures = getCitizenCharterStaffing(record);
     if (!figures) return;
     const officeKey = [
-      record.m_pradesh.trim().toLocaleLowerCase(),
+      getCanonicalProvinceName(record.m_pradesh, record.m_jilla).toLocaleLowerCase(),
       (normalizeDistrictName(record.m_jilla) || record.m_jilla.trim()).toLocaleLowerCase(),
       record.m_sthaaniya.trim().toLocaleLowerCase(),
       record.m_office.trim().replace(/\s+/g, ' ').toLocaleLowerCase(),

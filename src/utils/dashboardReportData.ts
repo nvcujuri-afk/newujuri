@@ -2,28 +2,35 @@ import {
   analyzeNegativeSatisfactionReasons,
   parseNegativeSatisfactionReasons,
   parseSurveySelections,
+  normalizeSurveyValue,
+  SURVEY_HEADERS,
   SURVEY_OPTIONS,
   SURVEY_QUESTION_ANALYZERS,
   type SurveyQuestionAnalyzer,
 } from '../data/survey';
 import {
+  CITIZEN_CHARTER_COLUMNS,
   CITIZEN_CHARTER_FACILITIES,
   CITIZEN_CHARTER_FACILITY_OPTIONS,
   CITIZEN_CHARTER_PROBLEM_TAGS,
   CITIZEN_CHARTER_QUESTIONS,
   createEmptyCitizenCharterNotes,
+  getCitizenCharterFacilityOptionLabel,
   getCitizenCharterIndex,
   getCitizenCharterProblemTags,
   getCitizenCharterStaffing,
   getLatestCitizenCharterStaffingByOffice,
+  normalizeCitizenCharterFacilityAnswer,
   readCitizenCharterNotes,
   type CitizenCharterNotes,
 } from '../data/citizenCharter';
 import { getMonitoringViolationCount, calculateEmployeeMonitoringCompliance } from './employeeMonitoringAnalytics';
 import {
   DISTRICTS_BY_PROVINCE,
+  getCanonicalProvinceName,
   getProvinceForDistrict,
   normalizeDistrictName,
+  normalizeProvinceName,
   PROVINCES,
 } from '../data/nepalData';
 import type {
@@ -59,6 +66,60 @@ function percentage(part: number, total: number): number | null {
   return total > 0 ? (part / total) * 100 : null;
 }
 
+function normalizeOfficeName(value: string): { key: string; label: string } | null {
+  const label = normalizeSurveyValue(value);
+  return label ? { key: label.toLocaleLowerCase(), label } : null;
+}
+
+function deduplicateSurveyRecords(records: readonly SurveyRecord[]): {
+  records: SurveyRecord[];
+  duplicateRecords: number;
+  conflictingDuplicateRecords: number;
+  missingTimestampRecords: number;
+} {
+  const groups = new Map<string, SurveyRecord[]>();
+  const recordsWithoutTimestamp: SurveyRecord[] = [];
+  let missingTimestampRecords = 0;
+  records.forEach((record) => {
+    const timestamp = normalizeSurveyValue(record.timestamp);
+    if (!timestamp) {
+      missingTimestampRecords += 1;
+      recordsWithoutTimestamp.push(record);
+      return;
+    }
+    const group = groups.get(timestamp) || [];
+    group.push(record);
+    groups.set(timestamp, group);
+  });
+
+  const uniqueRecords: SurveyRecord[] = [...recordsWithoutTimestamp];
+  let duplicateRecords = 0;
+  let conflictingDuplicateRecords = 0;
+  groups.forEach((group) => {
+    if (group.length === 1) {
+      uniqueRecords.push(group[0]);
+      return;
+    }
+    const first = group[0];
+    const identical = group.every((record) =>
+      SURVEY_HEADERS.every((header) => record[header] === first[header])
+    );
+    if (identical) {
+      uniqueRecords.push(first);
+      duplicateRecords += group.length - 1;
+    } else {
+      conflictingDuplicateRecords += group.length;
+    }
+  });
+
+  return {
+    records: uniqueRecords,
+    duplicateRecords,
+    conflictingDuplicateRecords,
+    missingTimestampRecords,
+  };
+}
+
 function answerList(value: string): string[] {
   return parseSurveySelections(value);
 }
@@ -69,28 +130,58 @@ export function getSurveyQuestionAnswers(
 ): string[] {
   if (question.columns) {
     if (question.columns.length === question.options.length) {
-      return question.columns.flatMap((column, index) =>
-        record[column].trim() ? [question.options[index]] : []
-      );
+      return question.columns.flatMap((column, index) => {
+        const answer = normalizeSurveyValue(record[column]);
+        const option = normalizeSurveyValue(question.options[index]);
+        return answer === option ? [option] : [];
+      });
     }
     return question.columns.flatMap((column) => answerList(record[column]));
   }
   if (!question.column) return [];
   const value = record[question.column];
-  return question.multiple ? answerList(value) : value.trim() ? [value] : [];
+  return question.multiple
+    ? answerList(value)
+    : normalizeSurveyValue(value)
+      ? [normalizeSurveyValue(value)]
+      : [];
 }
 
 function surveyResponseRate(
   records: readonly SurveyRecord[],
   field: keyof SurveyRecord,
-  positiveValues: readonly string[]
-): { rate: number | null; positive: number; answered: number } {
-  const answeredRecords = records.filter((record) => record[field].trim());
-  const positive = answeredRecords.filter((record) => positiveValues.includes(record[field])).length;
+  positiveValues: readonly string[],
+  validValues: readonly string[]
+): {
+  rate: number | null;
+  positive: number;
+  answered: number;
+  missing: number;
+  invalid: number;
+} {
+  const validSet = new Set(validValues.map(normalizeSurveyValue));
+  const positiveSet = new Set(positiveValues.map(normalizeSurveyValue));
+  let answered = 0;
+  let positive = 0;
+  let missing = 0;
+  let invalid = 0;
+  records.forEach((record) => {
+    const answer = normalizeSurveyValue(record[field]);
+    if (!answer) {
+      missing += 1;
+    } else if (!validSet.has(answer)) {
+      invalid += 1;
+    } else {
+      answered += 1;
+      if (positiveSet.has(answer)) positive += 1;
+    }
+  });
   return {
-    rate: percentage(positive, answeredRecords.length),
+    rate: percentage(positive, answered),
     positive,
-    answered: answeredRecords.length,
+    answered,
+    missing,
+    invalid,
   };
 }
 
@@ -107,14 +198,21 @@ function surveyQuestionAnalyses(records: readonly SurveyRecord[]): SurveyQuestio
     const counts = isNegativeSatisfaction
       ? negativeAnalysis.reasonCounts
       : question.options.map((option) =>
-          records.filter((record) => getSurveyQuestionAnswers(record, question).includes(option)).length
+          records.filter((record) =>
+            getSurveyQuestionAnswers(record, question).includes(normalizeSurveyValue(option))
+          ).length
         );
     const total = isNegativeSatisfaction
       ? negativeAnalysis.totalDissatisfied
       : counts.reduce((sum, count) => sum + count, 0);
+    const recognizedOptions = new Set(question.options.map(normalizeSurveyValue));
     const respondentCount = isNegativeSatisfaction
       ? negativeAnalysis.totalDissatisfied
-      : records.filter((record) => getSurveyQuestionAnswers(record, question).length > 0).length;
+      : records.filter((record) =>
+          getSurveyQuestionAnswers(record, question).some((answer) =>
+            recognizedOptions.has(normalizeSurveyValue(answer))
+          )
+        ).length;
     return {
       key: question.column || question.columns?.join('|') || question.label,
       label: question.label,
@@ -134,19 +232,45 @@ export function prepareSurveyDashboardReport(
   records: readonly SurveyRecord[],
   mapRecords: readonly SurveyRecord[] = records
 ) {
-  const satisfaction = surveyResponseRate(records, 'main_satisfaction', ['सन्तुष्ट']);
-  const charter = surveyResponseRate(records, 'janakari_chha', ['छ']);
-  const onTime = surveyResponseRate(records, 'kaam_bhayeko', ['भयो']);
-  const bribeCount = records.filter((record) => record.ghus_parera === 'पर्‍यो').length;
-  const bribeAnswers = records.filter((record) => record.ghus_parera.trim()).length;
+  const recordIntegrity = deduplicateSurveyRecords(records);
+  const reportRecords = recordIntegrity.records;
+  const reportMapRecords = mapRecords === records
+    ? reportRecords
+    : deduplicateSurveyRecords(mapRecords).records;
+  const satisfaction = surveyResponseRate(
+    reportRecords,
+    'main_satisfaction',
+    ['सन्तुष्ट'],
+    SURVEY_OPTIONS.satisfaction
+  );
+  const charter = surveyResponseRate(
+    reportRecords,
+    'janakari_chha',
+    ['छ'],
+    SURVEY_OPTIONS.yesNo
+  );
+  const onTime = surveyResponseRate(
+    reportRecords,
+    'kaam_bhayeko',
+    ['भयो'],
+    SURVEY_OPTIONS.onTime
+  );
+  const bribeResponse = surveyResponseRate(
+    reportRecords,
+    'ghus_parera',
+    ['पर्‍यो'],
+    SURVEY_OPTIONS.assistance
+  );
+  const bribeCount = bribeResponse.positive;
+  const bribeAnswers = bribeResponse.answered;
   const transparency = average([
-    surveyResponseRate(records, 'janakari_chha', ['छ']).rate,
-    surveyResponseRate(records, 'samay_janakari', ['छ']).rate,
-    surveyResponseRate(records, 'suchana_hak', ['छ']).rate,
+    surveyResponseRate(reportRecords, 'janakari_chha', ['छ'], SURVEY_OPTIONS.yesNo).rate,
+    surveyResponseRate(reportRecords, 'samay_janakari', ['छ'], SURVEY_OPTIONS.yesNo).rate,
+    surveyResponseRate(reportRecords, 'suchana_hak', ['छ'], SURVEY_OPTIONS.yesNo).rate,
   ]);
   const delivery = average([
-    surveyResponseRate(records, 'kaam_bhayeko', ['भयो']).rate,
-    surveyResponseRate(records, 'ghus_parera', ['परेन']).rate,
+    surveyResponseRate(reportRecords, 'kaam_bhayeko', ['भयो'], SURVEY_OPTIONS.onTime).rate,
+    surveyResponseRate(reportRecords, 'ghus_parera', ['परेन'], SURVEY_OPTIONS.assistance).rate,
   ]);
   const governanceIndex =
     transparency === null || delivery === null || satisfaction.rate === null
@@ -154,35 +278,78 @@ export function prepareSurveyDashboardReport(
       : transparency * 0.3 + delivery * 0.4 + satisfaction.rate * 0.3;
 
   const provinceStats = Object.values(PROVINCES).map((province) => {
-    const provinceRecords = records.filter((record) => record.pradesh === province);
+    const provinceRecords = reportRecords.filter(
+      (record) => getCanonicalProvinceName(record.pradesh, record.jilla) === province
+    );
     return {
       province: province.replace(' प्रदेश', ''),
       total: provinceRecords.length,
-      satisfied: provinceRecords.filter((record) => record.main_satisfaction === 'सन्तुष्ट').length,
-      dissatisfied: provinceRecords.filter((record) => record.main_satisfaction === 'असन्तुष्ट').length,
+      satisfied: provinceRecords.filter((record) =>
+        normalizeSurveyValue(record.main_satisfaction) === 'सन्तुष्ट'
+      ).length,
+      dissatisfied: provinceRecords.filter((record) =>
+        normalizeSurveyValue(record.main_satisfaction) === 'असन्तुष्ट'
+      ).length,
     };
   });
   const genderDistribution = SURVEY_OPTIONS.gender.map((gender) => ({
     label: gender,
-    count: records.filter((record) => record.gender === gender).length,
-    percent: percentage(records.filter((record) => record.gender === gender).length, records.length),
+    count: reportRecords.filter((record) => normalizeSurveyValue(record.gender) === gender).length,
+    percent: percentage(
+      reportRecords.filter((record) => normalizeSurveyValue(record.gender) === gender).length,
+      reportRecords.length
+    ),
   }));
-  const offices = new Map<string, { total: number; satisfied: number }>();
-  records.forEach((record) => {
-    const office = record.mukhya_karyalay.trim();
-    if (!office) return;
-    const current = offices.get(office) || { total: 0, satisfied: 0 };
-    if (record.main_satisfaction.trim()) current.total += 1;
-    if (record.main_satisfaction === 'सन्तुष्ट') current.satisfied += 1;
-    offices.set(office, current);
+  const offices = new Map<string, {
+    office: string;
+    totalResponses: number;
+    validResponses: number;
+    satisfied: number;
+    dissatisfied: number;
+    missingResponses: number;
+    invalidResponses: number;
+  }>();
+  let unassignedOfficeRecords = 0;
+  reportRecords.forEach((record) => {
+    const normalizedOffice = normalizeOfficeName(record.mukhya_karyalay);
+    if (!normalizedOffice) {
+      unassignedOfficeRecords += 1;
+      return;
+    }
+    const current = offices.get(normalizedOffice.key) || {
+      office: normalizedOffice.label,
+      totalResponses: 0,
+      validResponses: 0,
+      satisfied: 0,
+      dissatisfied: 0,
+      missingResponses: 0,
+      invalidResponses: 0,
+    };
+    current.totalResponses += 1;
+    const answer = normalizeSurveyValue(record.main_satisfaction);
+    if (answer === 'सन्तुष्ट') {
+      current.validResponses += 1;
+      current.satisfied += 1;
+    } else if (answer === 'असन्तुष्ट') {
+      current.validResponses += 1;
+      current.dissatisfied += 1;
+    } else if (!answer) {
+      current.missingResponses += 1;
+    } else {
+      current.invalidResponses += 1;
+    }
+    offices.set(normalizedOffice.key, current);
   });
-  const rankedOffices = Array.from(offices, ([office, stats]) => ({
-    office,
+  const rankedOffices = Array.from(offices, ([officeKey, stats]) => ({
+    officeKey,
     ...stats,
-    rate: percentage(stats.satisfied, stats.total),
-  })).filter((office) => office.rate !== null);
+    total: stats.validResponses,
+    rate: stats.validResponses ? (stats.satisfied / stats.validResponses) * 100 : null,
+  })).filter((office): office is typeof office & { rate: number } => office.rate !== null);
+  const compareOfficeTies = (a: (typeof rankedOffices)[number], b: (typeof rankedOffices)[number]) =>
+    b.validResponses - a.validResponses || a.officeKey.localeCompare(b.officeKey);
   const districtStats = new Map<string, SurveyMapStats>();
-  mapRecords.forEach((record) => {
+  reportMapRecords.forEach((record) => {
     const district = normalizeDistrictName(record.jilla) || record.jilla.trim();
     if (!district) return;
     const current = districtStats.get(district) || {
@@ -193,10 +360,11 @@ export function prepareSurveyDashboardReport(
       satisfactionRate: null,
     };
     current.total += 1;
-    if (record.main_satisfaction === 'सन्तुष्ट') {
+    const satisfaction = normalizeSurveyValue(record.main_satisfaction);
+    if (satisfaction === 'सन्तुष्ट') {
       current.answered += 1;
       current.satisfied += 1;
-    } else if (record.main_satisfaction === 'असन्तुष्ट') {
+    } else if (satisfaction === 'असन्तुष्ट') {
       current.answered += 1;
       current.dissatisfied += 1;
     }
@@ -205,14 +373,14 @@ export function prepareSurveyDashboardReport(
   });
 
   return {
-    total: records.length,
+    total: reportRecords.length,
     summary: {
-      total: records.length,
+      total: reportRecords.length,
       satisfaction,
       charter,
       onTime,
       bribeCount,
-      bribeRate: percentage(bribeCount, records.length),
+      bribeRate: bribeResponse.rate,
       bribeAnswers,
       transparency,
       delivery,
@@ -220,17 +388,41 @@ export function prepareSurveyDashboardReport(
     },
     genderDistribution,
     satisfactionDistribution: [
-      { label: 'सन्तुष्ट', count: records.filter((record) => record.main_satisfaction === 'सन्तुष्ट').length },
-      { label: 'असन्तुष्ट', count: records.filter((record) => record.main_satisfaction === 'असन्तुष्ट').length },
+      {
+        label: 'सन्तुष्ट',
+        count: reportRecords.filter((record) =>
+          normalizeSurveyValue(record.main_satisfaction) === 'सन्तुष्ट'
+        ).length,
+      },
+      {
+        label: 'असन्तुष्ट',
+        count: reportRecords.filter((record) =>
+          normalizeSurveyValue(record.main_satisfaction) === 'असन्तुष्ट'
+        ).length,
+      },
     ],
     provinceStats,
     districtStats,
-    questionAnalyses: surveyQuestionAnalyses(records),
+    questionAnalyses: surveyQuestionAnalyses(reportRecords),
     officeStats: {
-      best: [...rankedOffices].sort((a, b) => (b.rate || 0) - (a.rate || 0)).slice(0, 3),
-      needsImprovement: [...rankedOffices].sort((a, b) => (a.rate || 0) - (b.rate || 0)).slice(0, 3),
+      rankingIndicator: 'समग्र सन्तुष्टि',
+      minimumSampleSize: null,
+      unassignedOfficeRecords,
+      best: [...rankedOffices]
+        .sort((a, b) => (b.rate - a.rate) || compareOfficeTies(a, b))
+        .slice(0, 3),
+      needsImprovement: [...rankedOffices]
+        .sort((a, b) => (a.rate - b.rate) || compareOfficeTies(a, b))
+        .slice(0, 3),
     },
-    negativeSatisfaction: analyzeNegativeSatisfactionReasons(records),
+    dataIntegrity: {
+      sourceRecords: records.length,
+      uniqueRecords: reportRecords.length,
+      duplicateRecords: recordIntegrity.duplicateRecords,
+      conflictingDuplicateRecords: recordIntegrity.conflictingDuplicateRecords,
+      missingTimestampRecords: recordIntegrity.missingTimestampRecords,
+    },
+    negativeSatisfaction: analyzeNegativeSatisfactionReasons(reportRecords),
   };
 }
 
@@ -241,13 +433,62 @@ export interface CitizenCharterQuestionAnalysis {
   total: number;
 }
 
+function deduplicateCitizenCharterRecords(records: readonly CitizenCharterMonitoringRecord[]): {
+  records: CitizenCharterMonitoringRecord[];
+  duplicateRecords: number;
+  conflictingDuplicateRecords: number;
+  recordsWithoutStableId: number;
+} {
+  const groups = new Map<string, CitizenCharterMonitoringRecord[]>();
+  const recordsWithoutStableId: CitizenCharterMonitoringRecord[] = [];
+  records.forEach((record) => {
+    const timestamp = record.timestamp.normalize('NFC').trim();
+    if (!timestamp || timestamp.startsWith('legacy:')) {
+      recordsWithoutStableId.push(record);
+      return;
+    }
+    const group = groups.get(timestamp) || [];
+    group.push(record);
+    groups.set(timestamp, group);
+  });
+
+  const uniqueRecords = [...recordsWithoutStableId];
+  let duplicateRecords = 0;
+  let conflictingDuplicateRecords = 0;
+  groups.forEach((group) => {
+    if (group.length === 1) {
+      uniqueRecords.push(group[0]);
+      return;
+    }
+    const first = group[0];
+    const identical = group.every((record) =>
+      CITIZEN_CHARTER_COLUMNS.every((column) => record[column] === first[column])
+    );
+    if (identical) {
+      uniqueRecords.push(first);
+      duplicateRecords += group.length - 1;
+    } else {
+      conflictingDuplicateRecords += group.length;
+    }
+  });
+
+  return {
+    records: uniqueRecords,
+    duplicateRecords,
+    conflictingDuplicateRecords,
+    recordsWithoutStableId: recordsWithoutStableId.length,
+  };
+}
+
 export function prepareCitizenCharterDashboardReport(
   records: readonly CitizenCharterMonitoringRecord[],
   notesByRecord?: ReadonlyMap<string, CitizenCharterNotes>
 ) {
-  const latestStaffing = getLatestCitizenCharterStaffingByOffice([...records]);
-  const clearCharterCount = records.filter((record) => record.m_q1 === 'स्पष्ट बुझिने').length;
-  const staffPresentCount = records.filter((record) => record.m_q10 === 'भेटियो').length;
+  const recordIntegrity = deduplicateCitizenCharterRecords(records);
+  const reportRecords = recordIntegrity.records;
+  const latestStaffing = getLatestCitizenCharterStaffingByOffice([...reportRecords]);
+  const clearCharterCount = reportRecords.filter((record) => record.m_q1 === 'स्पष्ट बुझिने').length;
+  const staffPresentCount = reportRecords.filter((record) => record.m_q10 === 'भेटियो').length;
   const totalPositions = latestStaffing.reduce((sum, item) => sum + item.approved, 0);
   const workingPositions = latestStaffing.reduce((sum, item) => sum + item.working, 0);
   const vacantPositions = latestStaffing.reduce((sum, item) => sum + item.vacant, 0);
@@ -255,7 +496,7 @@ export function prepareCitizenCharterDashboardReport(
   const questionAnalyses: CitizenCharterQuestionAnalysis[] = CITIZEN_CHARTER_QUESTIONS.map((question) => {
     const options = question.options.map((label) => ({
       label,
-      count: records.filter((record) => record[question.key] === label).length,
+      count: reportRecords.filter((record) => record[question.key] === label).length,
       percent: null as number | null,
     }));
     const total = options.reduce((sum, option) => sum + option.count, 0);
@@ -265,16 +506,52 @@ export function prepareCitizenCharterDashboardReport(
     return { key: question.key, label: question.label, options, total };
   });
   const facilityAnalyses = CITIZEN_CHARTER_FACILITIES.map((facility) => {
-    const options = CITIZEN_CHARTER_FACILITY_OPTIONS.map((label) => ({
-      label,
-      count: records.filter((record) => record[facility.key] === label).length,
-      percent: null as number | null,
-    }));
-    const total = options.reduce((sum, option) => sum + option.count, 0);
+    const categories = reportRecords.map((record) =>
+      normalizeCitizenCharterFacilityAnswer(record[facility.key])
+    );
+    const validRecords = categories.filter((category) =>
+      category === 'positive' ||
+      category === 'negative' ||
+      category === 'partial' ||
+      category === 'not_applicable'
+    ).length;
+    const options = [
+      ...CITIZEN_CHARTER_FACILITY_OPTIONS.map((sourceLabel) => {
+        const category = normalizeCitizenCharterFacilityAnswer(sourceLabel);
+        const label = getCitizenCharterFacilityOptionLabel(facility.key, sourceLabel);
+        return {
+          category,
+          label,
+          count: categories.filter((answerCategory) => answerCategory === category).length,
+          percent: null as number | null,
+        };
+      }),
+      ...(categories.includes('not_applicable')
+        ? [{
+            category: 'not_applicable' as const,
+            label: 'लागू हुँदैन',
+            count: categories.filter((category) => category === 'not_applicable').length,
+            percent: null as number | null,
+          }]
+        : []),
+    ];
     options.forEach((option) => {
-      option.percent = percentage(option.count, total);
+      option.percent = percentage(option.count, validRecords);
     });
-    return { key: facility.key, label: facility.label, options, total };
+    return {
+      key: facility.key,
+      label: facility.label,
+      options,
+      total: validRecords,
+      totalRecords: reportRecords.length,
+      validRecords,
+      positiveCount: categories.filter((category) => category === 'positive').length,
+      negativeCount: categories.filter((category) => category === 'negative').length,
+      partialCount: categories.filter((category) => category === 'partial').length,
+      notApplicableCount: categories.filter((category) => category === 'not_applicable').length,
+      missingCount: categories.filter((category) => category === 'missing').length,
+      invalidCount: categories.filter((category) => category === 'invalid').length,
+    };
   });
 
   const notesFor = (record: CitizenCharterMonitoringRecord) =>
@@ -283,7 +560,7 @@ export function prepareCitizenCharterDashboardReport(
   const problemTagCounts = Object.fromEntries(
     CITIZEN_CHARTER_PROBLEM_TAGS.map((tag) => [
       tag.key,
-      records.filter((record) => getCitizenCharterProblemTags(record, notesFor(record)).includes(tag.key)).length,
+      reportRecords.filter((record) => getCitizenCharterProblemTags(record, notesFor(record)).includes(tag.key)).length,
     ])
   );
   const districts = new Map<string, {
@@ -291,7 +568,7 @@ export function prepareCitizenCharterDashboardReport(
     indexTotal: number;
     indexedRecords: number;
   }>();
-  records.forEach((record) => {
+  reportRecords.forEach((record) => {
     const district = normalizeDistrictName(record.m_jilla) || record.m_jilla.trim();
     if (!district) return;
     const current = districts.get(district) || { records: [], indexTotal: 0, indexedRecords: 0 };
@@ -305,13 +582,15 @@ export function prepareCitizenCharterDashboardReport(
   });
   const provinceStats = Object.values(PROVINCES).map((province) => ({
     province: province.replace(' प्रदेश', ''),
-    count: records.filter((record) => record.m_pradesh === province).length,
+    count: reportRecords.filter(
+      (record) => getCanonicalProvinceName(record.m_pradesh, record.m_jilla) === province
+    ).length,
   }));
 
   return {
-    total: records.length,
+    total: reportRecords.length,
     summary: {
-      total: records.length,
+      total: reportRecords.length,
       clearCharterCount,
       staffPresentCount,
       staffingRecordCount: latestStaffing.length,
@@ -325,6 +604,13 @@ export function prepareCitizenCharterDashboardReport(
     latestStaffing,
     questionAnalyses,
     facilityAnalyses,
+    dataIntegrity: {
+      sourceRecords: records.length,
+      uniqueRecords: reportRecords.length,
+      duplicateRecords: recordIntegrity.duplicateRecords,
+      conflictingDuplicateRecords: recordIntegrity.conflictingDuplicateRecords,
+      recordsWithoutStableId: recordIntegrity.recordsWithoutStableId,
+    },
     problemTagCounts,
     districtStats: districts,
     provinceStats,
@@ -384,7 +670,7 @@ export function prepareEmployeeMonitoringDashboardReport(
   const provinceStats = Object.values(PROVINCES).map((province) => ({
     province,
     count: records
-      .filter((record) => record.province === province)
+      .filter((record) => getCanonicalProvinceName(record.province, record.district) === province)
       .reduce((sum, record) => sum + getEmployeeMonitoringRecordViolationCount(record), 0),
   }));
   const recordsByDistrict = new Map<string, EmployeeMonitoringRecord[]>();
@@ -463,6 +749,7 @@ export function getReportProvinceForDistrict(district: string): string {
 }
 
 export function getReportDistrictsForProvince(province: string): readonly string[] {
-  const entry = Object.entries(PROVINCES).find(([, label]) => label === province);
+  const provinceId = normalizeProvinceName(province);
+  const entry = Object.entries(PROVINCES).find(([, label]) => label === provinceId);
   return entry ? DISTRICTS_BY_PROVINCE[Number(entry[0])] || [] : [];
 }

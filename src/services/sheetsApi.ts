@@ -32,7 +32,7 @@ import {
 
 export const SHEETS_CONFIG = {
   WEB_APP_URL:
-    (import.meta.env.VITE_GOOGLE_SHEETS_URL as string | undefined)?.trim() ||
+    (import.meta.env?.VITE_GOOGLE_SHEETS_URL as string | undefined)?.trim() ||
     'https://script.google.com/macros/s/AKfycbyLxt2-VvXywVEZn1IPhwYEF1Noek0FtxtYPs7jFhV04v1syZzfkERwvtFieZyJe784Kw/exec',
   API_KEY: 'nvc2026secretkey',
   TIMEOUT: 45000,
@@ -374,8 +374,12 @@ function parseEmployeesField(raw: unknown): MonitoringEmployeeEntry[] {
 }
 
 function getRawField(raw: Record<string, unknown>, ...keys: string[]): unknown {
+  const normalizedRow = new Map<string, unknown>();
+  Object.entries(raw || {}).forEach(([key, value]) => {
+    normalizedRow.set(key.trim().toLowerCase(), value);
+  });
   for (const key of keys) {
-    const value = raw[key];
+    const value = normalizedRow.get(key.trim().toLowerCase());
     if (value !== undefined && value !== null && String(value).trim() !== '') return value;
   }
   return '';
@@ -396,7 +400,9 @@ export function formatEmployeeMonitoringFromSheet(raw: Record<string, unknown>):
 
   return {
     id: id || `EMP-${Date.now()}`,
-    date: normalizeEmployeeMonitoringDate(getRawField(raw, 'date', 'मिति')),
+    date: normalizeEmployeeMonitoringDate(
+      getRawField(raw, 'date', 'मिति', 'अनुगमन मिति', 'अनुगमनमिति', 'monitoring_date')
+    ),
     monitoringTime: normalizeEmployeeMonitoringTime(
       getRawField(raw, 'monitoringTime', 'अनुगमन_समय')
     ),
@@ -435,7 +441,9 @@ export function formatCitizenCharterFromSheet(
   raw: Record<string, unknown>
 ): CitizenCharterMonitoringRecord | null {
   const get = makeAccessor(raw);
-  const mDate = normalizeDateToBSISO(get('m_date', 'monitoring_date', 'मिति'));
+  const mDate = normalizeDateToBSISO(
+    getRawField(raw, 'm_date', 'monitoring_date', 'अनुगमन मिति', 'Monitoring Date', 'मिति')
+  );
   const office = get('m_office', 'organization', 'कार्यालय');
   const legacyId = get('charter_id', 'id');
   const timestamp = get('timestamp', 'created_at') || legacyId || (office ? `legacy:${mDate}:${office}` : '');
@@ -485,16 +493,27 @@ export function formatCitizenCharterFromSheet(
 
 export function formatSurveyFromSheet(raw: Record<string, unknown>): SurveyRecord | null {
   const get = makeAccessor(raw);
-  const timestamp = get('timestamp');
-  if (!timestamp) return null;
-  const surveyDate = get('survey_date');
-  const record = createEmptySurvey(timestamp);
+  const timestamp = get('timestamp') || get('created_at', 'submission timestamp');
+  const surveyDateRaw = getRawField(
+    raw,
+    'survey_date',
+    'surveyDate',
+    'सर्वेक्षण मिति',
+    'Survey Date',
+    'survey date'
+  );
+  const normalizedSurveyDate = normalizeDateToBSISO(surveyDateRaw);
+  if (!normalizedSurveyDate) return null;
+  const recordTimestamp =
+    timestamp ||
+    `legacy:survey:${normalizedSurveyDate}:${get('pradesh')}:${get('jilla')}:${get('mukhya_karyalay')}`;
+  const record = createEmptySurvey(recordTimestamp);
   for (const column of SURVEY_HEADERS) {
     record[column] =
       column === 'timestamp'
-        ? timestamp
+        ? recordTimestamp
         : column === 'survey_date'
-          ? normalizeDateToBSISO(surveyDate) || surveyDate
+          ? normalizedSurveyDate
           : get(column);
   }
   return record;

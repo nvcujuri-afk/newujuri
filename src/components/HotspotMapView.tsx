@@ -3,7 +3,8 @@ import { MapPin, Minus, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
 import {
   DISTRICT_COORDINATES,
   DISTRICTS_BY_PROVINCE,
-  getProvinceForDistrict,
+  getCanonicalProvinceName,
+  getDistrictId,
   normalizeDistrictName,
   PROVINCES,
 } from '../data/nepalData';
@@ -64,10 +65,16 @@ export function useNepalDistrictFeatures() {
       const parsed: NepalDistrictFeature[] = [];
       for (const feat of json.features || []) {
         const props = feat.properties || {};
-        const rawName = String(
-          props.DISTRICT || props.DIST_EN || props.District || props.name || ''
-        );
-        const districtName = normalizeDistrictName(rawName) || rawName;
+        const rawNames = [props.DISTRICT, props.DIST_EN, props.District, props.name]
+          .filter((name) => name !== null && name !== undefined && String(name).trim())
+          .map(String);
+        const mappedName = rawNames
+          .map(normalizeDistrictName)
+          .find((name) => getDistrictId(name));
+        if (!mappedName) continue;
+        const rawName =
+          rawNames.find((name) => normalizeDistrictName(name) === mappedName) || rawNames[0] || '';
+        const districtName = mappedName;
         const geom = feat.geometry;
         if (!geom) continue;
 
@@ -129,7 +136,7 @@ export function HotspotMapView({ complaints }: { complaints: Complaint[] }) {
     return complaints.filter((c) => {
       if (statusFilter !== 'all' && c.status !== statusFilter) return false;
       if (provinceFilter !== 'all') {
-        const p = c.province || getProvinceForDistrict(c.district);
+        const p = getCanonicalProvinceName(c.province, c.district);
         if (p !== provinceFilter) return false;
       }
       return true;
@@ -490,10 +497,12 @@ export function EmployeeMonitoringChoroplethMap({
   const [threshold, setThreshold] = useState(10);
   const [zoom, setZoom] = useState(1);
   const districtCount = new Set(
-    features.map((feature) => normalizeDistrictName(feature.districtName) || feature.districtName)
+    features
+      .filter((feature) => getDistrictId(feature.districtName))
+      .map((feature) => normalizeDistrictName(feature.districtName))
   ).size;
   const mappedDistrictCount = features.filter((feature) =>
-    Boolean(normalizeDistrictName(feature.districtName))
+    Boolean(getDistrictId(feature.districtName))
   ).length;
   const mapReady =
     geoStatus === 'loaded' &&

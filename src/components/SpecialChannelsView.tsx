@@ -1,6 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Download, Forward, Plus, Search } from 'lucide-react';
-import { ACTIVE_SHAKHA_CODES, SHAKHA } from '../data/nepalData';
+import {
+  ACTIVE_SHAKHA_CODES,
+  getCanonicalProvinceName,
+  matchesLocationName,
+  normalizeDistrictName,
+  SHAKHA,
+} from '../data/nepalData';
 import type { Complaint, OnlineComplaint, User } from '../types/nvc';
 import { exportComplaintsToExcel, exportRecordsToExcel } from '../utils/exportUtils';
 import { formatBSDateDisplay, getCurrentNepaliDate, latinToDevanagari } from '../utils/nepaliCalendar';
@@ -54,9 +60,10 @@ export function SpecialChannelsView({
       return onlineComplaints.filter((oc) => {
         if (statusFilter && oc.status !== statusFilter) return false;
         if (!q) return true;
-        return `${oc.id} ${oc.complainant} ${oc.accused} ${oc.description} ${oc.district || ''}`
+        const haystack = `${oc.id} ${oc.complainant} ${oc.accused} ${oc.description} ${oc.district || ''} ${normalizeDistrictName(oc.district)} ${getCanonicalProvinceName(oc.province, oc.district)}`
           .toLowerCase()
           .includes(q);
+        return haystack || matchesLocationName(q, oc.district, oc.province);
       });
     }
 
@@ -74,9 +81,10 @@ export function SpecialChannelsView({
       if (!matchSource(c)) return false;
       if (statusFilter && c.status !== statusFilter) return false;
       if (!q) return true;
-      return `${c.id} ${c.complainant} ${c.accused} ${c.description} ${c.shakha}`
+      const haystack = `${c.id} ${c.complainant} ${c.accused} ${c.description} ${c.shakha} ${c.district || ''} ${normalizeDistrictName(c.district)} ${getCanonicalProvinceName(c.province, c.district)}`
         .toLowerCase()
         .includes(q);
+      return haystack || matchesLocationName(q, c.district, c.province);
     });
   }, [channel, complaints, onlineComplaints, search, statusFilter]);
 

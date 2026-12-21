@@ -23,6 +23,9 @@ import {
   SHAKHA,
   canonicalMahashakha,
   canonicalShakha,
+  getCanonicalProvinceName,
+  matchesLocationName,
+  normalizeDistrictName,
   parentMahashakhaForShakha,
 } from '../data/nepalData';
 import type { Complaint, ComplaintStatus, User } from '../types/nvc';
@@ -230,7 +233,10 @@ export function ComplaintsView({
           c.assignedTo?.trim().toLowerCase() !== officerFilter.trim().toLowerCase()) return false;
       if (complaintIdSet.size && !complaintIdSet.has(c.id)) return false;
       if (ministryFilter && c.ministry !== ministryFilter) return false;
-      if (districtFilter && c.district !== districtFilter) return false;
+      if (
+        districtFilter &&
+        normalizeDistrictName(c.district) !== normalizeDistrictName(districtFilter)
+      ) return false;
       if (categoryFilter && classifyComplaintCategory(c.description) !== categoryFilter) {
         return false;
       }
@@ -251,9 +257,9 @@ export function ComplaintsView({
         const haystack = devanagariToLatin(
           `${c.id} ${c.complainant} ${c.accused} ${c.description} ${c.shakha} ${c.ministry || ''} ${
             c.district || ''
-          } ${c.remarks || ''}`
+          } ${normalizeDistrictName(c.district)} ${getCanonicalProvinceName(c.province, c.district)} ${c.remarks || ''}`
         ).toLowerCase();
-        if (!haystack.includes(q)) return false;
+        if (!haystack.includes(q) && !matchesLocationName(q, c.district, c.province)) return false;
       }
       return true;
     });

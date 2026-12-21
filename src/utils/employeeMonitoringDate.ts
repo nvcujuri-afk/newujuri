@@ -36,7 +36,18 @@ export function normalizeEmployeeMonitoringDate(raw: unknown): string {
     return '';
   }
 
-  if (typeof raw === 'number' || raw === null || raw === undefined) return '';
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    if (raw >= 20000 && raw < 80000) {
+      const serialDate = new Date(Date.UTC(1899, 11, 30) + Math.floor(raw) * 86400000);
+      if (Number.isNaN(serialDate.getTime()) || serialDate.getUTCFullYear() < 1990) return '';
+      const serialDateText = `${serialDate.getUTCFullYear()}-${pad2(
+        serialDate.getUTCMonth() + 1
+      )}-${pad2(serialDate.getUTCDate())}`;
+      return normalizeDateToBSISO(serialDateText);
+    }
+    return '';
+  }
+  if (raw === null || raw === undefined) return '';
   const value = devanagariToLatin(String(raw)).trim();
   if (!value) return '';
 

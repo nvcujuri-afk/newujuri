@@ -45,6 +45,21 @@ test('groups employee rows with blank shared fields under the prior monitoring r
   assert.equal(record.workingStaff, 10);
 });
 
+test('normalizes accepted location aliases and rejects a conflicting district province', () => {
+  const valid = parseEmployeeMonitoringImportRows([
+    headers,
+    ['1', '2083-09-05', '', 'गण्डकी प्रदेश', 'बाग्लुङ', 'बाग्लुङ', 'कार्यालय क', '', '', '', 'time', 'कर्मचारी क', '', '', ''],
+  ]);
+  assert.equal(valid.issues.length, 0);
+  assert.equal(valid.groups[0].record.district, 'बागलुङ');
+
+  const invalid = parseEmployeeMonitoringImportRows([
+    headers,
+    ['1', '2083-09-05', '', 'बाग्मती प्रदेश', 'बाग्लुङ', 'बाग्लुङ', 'कार्यालय क', '', '', '', 'time', 'कर्मचारी क', '', '', ''],
+  ]);
+  assert.ok(invalid.groups[0].issues.some((issue) => issue.message.includes('प्रदेशसँग मेल खाँदैन')));
+});
+
 test('starts a new group at each serial and does not carry employee fields forward', () => {
   const result = parseEmployeeMonitoringImportRows([
     headers,

@@ -31,23 +31,28 @@ import {
   SURVEY_HEADERS,
   SURVEY_OPTIONS,
   SURVEY_QUESTION_ANALYZERS,
+  normalizeSurveyValue,
   serializeNegativeSatisfactionReasons,
   serializeSurveySelections,
 } from '../data/survey';
 import {
   DISTRICTS_BY_PROVINCE,
+  getCanonicalProvinceName,
   getProvinceForDistrict,
+  matchesLocationName,
   MUNICIPALITIES_BY_PROVINCE,
   normalizeDistrictName,
+  normalizeProvinceName,
   PROVINCES,
 } from '../data/nepalData';
 import { chatWithNvcAssistant } from '../services/aiService';
-import type { SurveyRecord, User } from '../types/nvc';
+import type { FiscalYearFilter, SurveyRecord, User } from '../types/nvc';
 import { exportRecordsToExcel } from '../utils/exportUtils';
 import {
   getCurrentNepaliDate,
   formatBSDateDisplay,
-  getFiscalYearLabelFromBS,
+  FISCAL_YEAR_OPTIONS,
+  filterRecordsByFiscalYear,
   latinToDevanagari,
   normalizeDateToBSISO,
 } from '../utils/nepaliCalendar';
@@ -164,7 +169,11 @@ function dateValue(record: SurveyRecord): string {
 }
 
 function surveySearchText(record: SurveyRecord): string {
-  return SURVEY_HEADERS.map((key) => record[key]).join(' ').toLocaleLowerCase();
+  return [
+    ...SURVEY_HEADERS.map((key) => record[key]),
+    normalizeDistrictName(record.jilla),
+    getCanonicalProvinceName(record.pradesh, record.jilla),
+  ].join(' ').toLocaleLowerCase();
 }
 
 function SurveyRadioRow({
@@ -276,7 +285,7 @@ export function SurveyMonitoringView({
   const [summaryOpen, setSummaryOpen] = useState(true);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
-  const [fiscalYearFilter, setFiscalYearFilter] = useState('');
+  const [fiscalYearFilter, setFiscalYearFilter] = useState<FiscalYearFilter>('all');
   const [provinceFilter, setProvinceFilter] = useState('');
   const [districtFilter, setDistrictFilter] = useState('');
   const [localLevelFilter, setLocalLevelFilter] = useState('');
@@ -309,39 +318,29 @@ export function SurveyMonitoringView({
   const mapReportRef = useRef<HTMLElement | null>(null);
   const canManageRecords = user.role === 'admin';
 
-  const fiscalYearOptions = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          surveys
-            .map((record) => dateValue(record))
-            .filter(Boolean)
-            .map((date) => getFiscalYearLabelFromBS(date))
-        )
-      ).sort(),
-    [surveys]
-  );
   const provinceCode = Object.entries(PROVINCES).find(([, province]) => province === provinceFilter)?.[0];
   const districtOptions = provinceCode ? DISTRICTS_BY_PROVINCE[Number(provinceCode)] || [] : [];
   const localLevelOptions =
     provinceCode && districtFilter
       ? MUNICIPALITIES_BY_PROVINCE[Number(provinceCode)]?.[districtFilter] || []
       : [];
-  const formProvinceCode = Object.entries(PROVINCES).find(([, province]) => province === form.pradesh)?.[0];
+  const formProvinceCode = Object.entries(PROVINCES).find(
+    ([, province]) => province === normalizeProvinceName(form.pradesh)
+  )?.[0];
+  const normalizedFormDistrict = normalizeDistrictName(form.jilla);
   const formDistrictOptions = formProvinceCode
     ? DISTRICTS_BY_PROVINCE[Number(formProvinceCode)] || []
     : [];
   const formLocalLevelOptions =
-    formProvinceCode && form.jilla
-      ? MUNICIPALITIES_BY_PROVINCE[Number(formProvinceCode)]?.[form.jilla] || []
+    formProvinceCode && normalizedFormDistrict
+      ? MUNICIPALITIES_BY_PROVINCE[Number(formProvinceCode)]?.[normalizedFormDistrict] || []
       : [];
 
   const matchesNonLocationFilters = (record: SurveyRecord) => {
     const date = dateValue(record);
     if (fromDate && date < fromDate) return false;
     if (toDate && date > toDate) return false;
-    if (fiscalYearFilter && getFiscalYearLabelFromBS(date) !== fiscalYearFilter) return false;
-    if (provinceFilter && record.pradesh !== provinceFilter) return false;
+    if (provinceFilter && getCanonicalProvinceName(record.pradesh, record.jilla) !== provinceFilter) return false;
     if (genderFilter && record.gender !== genderFilter) return false;
     if (
       officeFilter.trim() &&
@@ -354,7 +353,11 @@ export function SurveyMonitoringView({
 
   const filteredRecords = useMemo(
     () =>
-      surveys.filter((record) => {
+      filterRecordsByFiscalYear(
+        surveys,
+        fiscalYearFilter,
+        (record) => dateValue(record)
+      ).filter((record) => {
         if (!matchesNonLocationFilters(record)) return false;
         if (
           districtFilter &&
@@ -378,7 +381,11 @@ export function SurveyMonitoringView({
 
   const mapRecords = useMemo(
     () =>
-      surveys.filter((record) => {
+      filterRecordsByFiscalYear(
+        surveys,
+        fiscalYearFilter,
+        (record) => dateValue(record)
+      ).filter((record) => {
         if (!matchesNonLocationFilters(record)) return false;
         if (localLevelFilter && record.sthaaniya_taha !== localLevelFilter) return false;
         return true;
@@ -396,12 +403,14 @@ export function SurveyMonitoringView({
     const query = tableSearch.trim().toLocaleLowerCase();
     return filteredRecords
       .filter((record) => {
-        if (quickFilter === 'satisfied' && record.main_satisfaction !== 'सन्तुष्ट') return false;
-        if (quickFilter === 'unsatisfied' && record.main_satisfaction !== 'असन्तुष्ट') return false;
-        if (quickFilter === 'charter' && record.janakari_chha !== 'छ') return false;
-        if (quickFilter === 'on_time' && record.kaam_bhayeko !== 'भयो') return false;
-        if (quickFilter === 'bribe' && record.ghus_parera !== 'पर्‍यो') return false;
-        return !query || surveySearchText(record).includes(query);
+        if (quickFilter === 'satisfied' && normalizeSurveyValue(record.main_satisfaction) !== 'सन्तुष्ट') return false;
+        if (quickFilter === 'unsatisfied' && normalizeSurveyValue(record.main_satisfaction) !== 'असन्तुष्ट') return false;
+        if (quickFilter === 'charter' && normalizeSurveyValue(record.janakari_chha) !== 'छ') return false;
+        if (quickFilter === 'on_time' && normalizeSurveyValue(record.kaam_bhayeko) !== 'भयो') return false;
+        if (quickFilter === 'bribe' && normalizeSurveyValue(record.ghus_parera) !== 'पर्‍यो') return false;
+        return !query ||
+          surveySearchText(record).includes(query) ||
+          matchesLocationName(query, record.jilla, record.pradesh);
       })
       .sort((a, b) => {
         const comparison = dateValue(a).localeCompare(dateValue(b));
@@ -437,7 +446,7 @@ export function SurveyMonitoringView({
   const resetFilters = () => {
     setFromDate('');
     setToDate('');
-    setFiscalYearFilter('');
+    setFiscalYearFilter('all');
     setProvinceFilter('');
     setDistrictFilter('');
     setLocalLevelFilter('');
@@ -715,7 +724,7 @@ export function SurveyMonitoringView({
       const reportDate = getCurrentNepaliDate();
       const filters = getReportFilterSummary([
         { label: 'मिति', value: [fromDate, toDate].filter(Boolean).join(' – ') },
-        { label: 'आ.व.', value: fiscalYearFilter },
+        { label: 'आ.व.', value: FISCAL_YEAR_OPTIONS.find((option) => option.value === fiscalYearFilter)?.label || '' },
         { label: 'प्रदेश', value: provinceFilter },
         { label: 'जिल्ला', value: districtFilter },
         { label: 'स्थानीय तह', value: localLevelFilter },
@@ -818,19 +827,19 @@ export function SurveyMonitoringView({
         tables: [
           {
             title: 'मुख्य कार्यालयगत सन्तुष्टि',
-            columns: ['स्थिति', 'कार्यालय', 'उत्तर', 'सन्तुष्टि दर'],
+            columns: ['स्थिति', 'कार्यालय', 'वैध / कुल उत्तर', 'समग्र सन्तुष्टि'],
             columnWidths: [1.5, 4.2, 2, 4.45],
             rows: [
               ...reportData.officeStats.best.map((item) => [
                 'उच्च सन्तुष्टि',
                 item.office,
-                String(item.total),
+                `${item.validResponses} / ${item.totalResponses}`,
                 pct(item.rate),
               ]),
               ...reportData.officeStats.needsImprovement.map((item) => [
                 'सुधार आवश्यक',
                 item.office,
-                String(item.total),
+                `${item.validResponses} / ${item.totalResponses}`,
                 pct(item.rate),
               ]),
             ],
@@ -1025,9 +1034,8 @@ export function SurveyMonitoringView({
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <label className="space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
               आर्थिक वर्ष
-              <select value={fiscalYearFilter} onChange={(event) => { setFiscalYearFilter(event.target.value); setPage(1); }} className="monitoring-input">
-                <option value="">सबै आ.व.</option>
-                {fiscalYearOptions.map((year) => <option key={year} value={year}>{year}</option>)}
+              <select value={fiscalYearFilter} onChange={(event) => { setFiscalYearFilter(event.target.value as FiscalYearFilter); setPage(1); }} className="monitoring-input">
+                {FISCAL_YEAR_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
             </label>
             <label className="space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
@@ -1071,6 +1079,9 @@ export function SurveyMonitoringView({
               <input value={officeFilter} onChange={(event) => { setOfficeFilter(event.target.value); setPage(1); }} placeholder="कार्यालयको नाम..." className="monitoring-input" />
             </label>
           </div>
+          {fiscalYearFilter !== 'all' && filteredRecords.length === 0 && (
+            <p className="mt-3 text-xs text-slate-500">चयन गरिएको आर्थिक वर्ष र अन्य फिल्टरअनुसार तथ्याङ्क उपलब्ध छैन।</p>
+          )}
         </section>
       ) : (
         <button type="button" onClick={() => setFilterOpen(true)} className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-left text-sm font-semibold shadow-sm dark:border-slate-800 dark:bg-slate-900">
@@ -1152,8 +1163,11 @@ export function SurveyMonitoringView({
                         <li key={item.office} className="flex min-w-0 items-center gap-2 py-2.5 text-xs">
                           <span className="font-bold text-blue-700 dark:text-blue-400">{latinToDevanagari(index + 1)}</span>
                           <span className="min-w-0 flex-1 truncate font-semibold text-slate-800 dark:text-slate-200" title={item.office}>{item.office}</span>
-                          <span className={`shrink-0 tabular-nums ${group.positive ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
-                            {latinToDevanagari(item.satisfied)} / {latinToDevanagari(item.total)}
+                          <span className={`flex shrink-0 flex-col items-end tabular-nums ${group.positive ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
+                            <strong>{latinToDevanagari(item.rate.toFixed(1))}%</strong>
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                              {latinToDevanagari(item.validResponses)} / {latinToDevanagari(item.totalResponses)} उत्तर
+                            </span>
                           </span>
                         </li>
                       ))}
@@ -1543,14 +1557,14 @@ export function SurveyMonitoringView({
             <div className="grid gap-3 md:grid-cols-2">
               <label className="space-y-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
                 प्रदेश
-                <select value={form.pradesh} onChange={(event) => setForm((previous) => ({ ...previous, pradesh: event.target.value, jilla: '', sthaaniya_taha: '' }))} className="monitoring-input">
+                <select value={normalizeProvinceName(form.pradesh)} onChange={(event) => setForm((previous) => ({ ...previous, pradesh: event.target.value, jilla: '', sthaaniya_taha: '' }))} className="monitoring-input">
                   <option value="">प्रदेश छान्नुहोस्</option>
                   {Object.values(PROVINCES).map((province) => <option key={province} value={province}>{province}</option>)}
                 </select>
               </label>
               <label className="space-y-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
                 जिल्ला
-                <select value={form.jilla} disabled={!form.pradesh} onChange={(event) => setForm((previous) => ({ ...previous, jilla: event.target.value, sthaaniya_taha: '' }))} className="monitoring-input">
+                <select value={normalizedFormDistrict} disabled={!form.pradesh} onChange={(event) => setForm((previous) => ({ ...previous, jilla: event.target.value, sthaaniya_taha: '' }))} className="monitoring-input">
                   <option value="">जिल्ला छान्नुहोस्</option>
                   {formDistrictOptions.map((district) => <option key={district} value={district}>{district}</option>)}
                 </select>

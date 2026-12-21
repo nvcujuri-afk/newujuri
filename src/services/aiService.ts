@@ -1,4 +1,8 @@
-import { buildActsPromptHint, suggestLawsFromText } from '../data/nepalData';
+import {
+  buildActsPromptHint,
+  normalizeDistrictName,
+  suggestLawsFromText,
+} from '../data/nepalData';
 import type { AiAnalysisResult, Complaint } from '../types/nvc';
 
 export function localRuleBasedAnalysis(description: string): AiAnalysisResult {
@@ -130,7 +134,8 @@ export function buildComplaintsContextSummary(complaints: Complaint[]): string {
   complaints.forEach((c) => {
     const sh = c.shakha || 'अन्य';
     byShakha[sh] = (byShakha[sh] || 0) + 1;
-    if (c.district) byDistrict[c.district] = (byDistrict[c.district] || 0) + 1;
+    const district = normalizeDistrictName(c.district);
+    if (district) byDistrict[district] = (byDistrict[district] || 0) + 1;
   });
 
   const topShakhas = Object.entries(byShakha)

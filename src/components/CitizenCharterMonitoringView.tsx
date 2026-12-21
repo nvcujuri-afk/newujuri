@@ -32,6 +32,7 @@ import {
   CITIZEN_CHARTER_QUESTIONS,
   createEmptyCitizenCharter,
   createEmptyCitizenCharterNotes,
+  getCitizenCharterFacilityOptionLabel,
   getCitizenCharterIndex,
   getCitizenCharterProblemTags,
   getCitizenCharterStaffing,
@@ -42,12 +43,15 @@ import {
 } from '../data/citizenCharter';
 import {
   DISTRICTS_BY_PROVINCE,
+  getCanonicalProvinceName,
   getProvinceForDistrict,
+  matchesLocationName,
   MUNICIPALITIES_BY_PROVINCE,
   PROVINCES,
   normalizeDistrictName,
+  normalizeProvinceName,
 } from '../data/nepalData';
-import type { CitizenCharterMonitoringRecord, User } from '../types/nvc';
+import type { CitizenCharterMonitoringRecord, FiscalYearFilter, User } from '../types/nvc';
 import { exportRecordsToExcel } from '../utils/exportUtils';
 import { prepareCitizenCharterDashboardReport } from '../utils/dashboardReportData';
 import {
@@ -61,8 +65,9 @@ import { chatWithNvcAssistant } from '../services/aiService';
 import {
   devanagariToLatin,
   formatBSDateDisplay,
+  FISCAL_YEAR_OPTIONS,
+  filterRecordsByFiscalYear,
   getCurrentNepaliDate,
-  getFiscalYearLabelFromBS,
   latinToDevanagari,
   normalizeDateToBSISO,
 } from '../utils/nepaliCalendar';
@@ -83,8 +88,76 @@ function percentage(part: number, total: number): number {
   return total > 0 ? (part / total) * 100 : 0;
 }
 
+function donutSegmentPath(startAngle: number, endAngle: number): string {
+  const center = 72;
+  const outerRadius = 72;
+  const innerRadius = 42;
+  const point = (radius: number, angle: number) => {
+    const radians = ((angle - 90) * Math.PI) / 180;
+    return {
+      x: center + radius * Math.cos(radians),
+      y: center + radius * Math.sin(radians),
+    };
+  };
+  const formatPoint = ({ x, y }: { x: number; y: number }) => `${x.toFixed(3)} ${y.toFixed(3)}`;
+
+  if (endAngle - startAngle >= 360) {
+    const outerStart = point(outerRadius, startAngle);
+    const outerMiddle = point(outerRadius, startAngle + 180);
+    const innerStart = point(innerRadius, startAngle);
+    const innerMiddle = point(innerRadius, startAngle + 180);
+    return [
+      `M ${formatPoint(outerStart)}`,
+      `A ${outerRadius} ${outerRadius} 0 1 1 ${formatPoint(outerMiddle)}`,
+      `A ${outerRadius} ${outerRadius} 0 1 1 ${formatPoint(outerStart)}`,
+      `M ${formatPoint(innerStart)}`,
+      `A ${innerRadius} ${innerRadius} 0 1 0 ${formatPoint(innerMiddle)}`,
+      `A ${innerRadius} ${innerRadius} 0 1 0 ${formatPoint(innerStart)}`,
+      'Z',
+    ].join(' ');
+  }
+
+  const outerStart = point(outerRadius, startAngle);
+  const outerEnd = point(outerRadius, endAngle);
+  const innerStart = point(innerRadius, startAngle);
+  const innerEnd = point(innerRadius, endAngle);
+  const largeArc = endAngle - startAngle > 180 ? 1 : 0;
+
+  return [
+    `M ${formatPoint(outerStart)}`,
+    `A ${outerRadius} ${outerRadius} 0 ${largeArc} 1 ${formatPoint(outerEnd)}`,
+    `L ${formatPoint(innerEnd)}`,
+    `A ${innerRadius} ${innerRadius} 0 ${largeArc} 0 ${formatPoint(innerStart)}`,
+    'Z',
+  ].join(' ');
+}
+
 function recordSearchText(record: CitizenCharterMonitoringRecord): string {
   return Object.values(record).join(' ').toLocaleLowerCase();
+}
+
+export function hasVisibleText(value: string | null | undefined): boolean {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+export function getVisibleCitizenCharterNotes(recordNotes: CitizenCharterNotes): Array<{ label: string; value: string }> {
+  const fields: Array<{ label: string; value: string | null | undefined }> = [
+    { label: 'मुख्य समस्या', value: recordNotes.mainProblems },
+    { label: 'कार्यान्वयन अवरोध', value: recordNotes.obstacles },
+    { label: 'सुधार सुझाव/निर्देशन', value: recordNotes.suggestions },
+    { label: 'कार्यालयको सुधारात्मक कार्य', value: recordNotes.correctiveActions },
+    {
+      label: 'अनुगमनकर्ता टिप्पणी/निष्कर्ष',
+      value: [recordNotes.monitorComment, recordNotes.conclusion]
+        .filter(hasVisibleText)
+        .map((value) => value?.trim())
+        .join('\n'),
+    },
+    { label: 'थप अनुगमन', value: recordNotes.followUp },
+  ];
+  return fields
+    .filter((field) => hasVisibleText(field.value))
+    .map((field) => ({ label: field.label, value: field.value?.trim() || '' }));
 }
 
 function ChartLegend({
@@ -130,7 +203,7 @@ export function CitizenCharterMonitoringView({
   const [showAllVacancyWarnings, setShowAllVacancyWarnings] = useState(false);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
-  const [fiscalYearFilter, setFiscalYearFilter] = useState('');
+  const [fiscalYearFilter, setFiscalYearFilter] = useState<FiscalYearFilter>('all');
   const [provinceFilter, setProvinceFilter] = useState('');
   const [districtFilter, setDistrictFilter] = useState('');
   const [localLevelFilter, setLocalLevelFilter] = useState('');
@@ -142,6 +215,8 @@ export function CitizenCharterMonitoringView({
   const [ascending, setAscending] = useState(false);
   const [page, setPage] = useState(1);
   const [questionForChart, setQuestionForChart] = useState<(typeof CITIZEN_CHARTER_QUESTIONS)[number]['key']>('m_q1');
+  const [hoveredDonutSlice, setHoveredDonutSlice] = useState<number | null>(null);
+  const [selectedDonutSlice, setSelectedDonutSlice] = useState<number | null>(null);
   const [facilityForChart, setFacilityForChart] = useState<(typeof CITIZEN_CHARTER_FACILITIES)[number]['key']>('f_1');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<CitizenCharterMonitoringRecord | null>(null);
@@ -164,34 +239,29 @@ export function CitizenCharterMonitoringView({
   const mapReportRef = useRef<HTMLElement | null>(null);
   const pageSize = 10;
 
-  const fiscalYearOptions = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          charters
-            .map((record) => normalizeDateToBSISO(record.m_date))
-            .filter(Boolean)
-            .map((date) => getFiscalYearLabelFromBS(date))
-        )
-      ).sort(),
-    [charters]
-  );
   const provinceCode = Object.entries(PROVINCES).find(([, province]) => province === provinceFilter)?.[0];
   const districtOptions = provinceCode ? DISTRICTS_BY_PROVINCE[Number(provinceCode)] || [] : [];
   const localLevelOptions =
     provinceCode && districtFilter
       ? MUNICIPALITIES_BY_PROVINCE[Number(provinceCode)]?.[districtFilter] || []
       : [];
+  const formProvinceCode = Object.entries(PROVINCES).find(
+    ([, province]) => province === normalizeProvinceName(form.m_pradesh)
+  )?.[0];
+  const normalizedFormDistrict = normalizeDistrictName(form.m_jilla);
 
   const filteredRecords = useMemo(() => {
     const officeQuery = officeFilter.trim().toLocaleLowerCase();
     const monitorQuery = monitorFilter.trim().toLocaleLowerCase();
-    return charters.filter((record) => {
+    return filterRecordsByFiscalYear(
+      charters,
+      fiscalYearFilter,
+      (record) => normalizeDateToBSISO(record.m_date)
+    ).filter((record) => {
       const date = normalizeDateToBSISO(record.m_date);
       if (fromDate && date < fromDate) return false;
       if (toDate && date > toDate) return false;
-      if (fiscalYearFilter && getFiscalYearLabelFromBS(date) !== fiscalYearFilter) return false;
-      if (provinceFilter && record.m_pradesh !== provinceFilter) return false;
+      if (provinceFilter && getCanonicalProvinceName(record.m_pradesh, record.m_jilla) !== provinceFilter) return false;
       if (
         districtFilter &&
         (normalizeDistrictName(record.m_jilla) || record.m_jilla) !== districtFilter
@@ -200,8 +270,10 @@ export function CitizenCharterMonitoringView({
       if (
         officeQuery &&
         !`${record.m_office} ${record.m_jilla} ${record.m_sthaaniya}`
+          .concat(` ${normalizeDistrictName(record.m_jilla)} ${getCanonicalProvinceName(record.m_pradesh, record.m_jilla)}`)
           .toLocaleLowerCase()
-          .includes(officeQuery)
+          .includes(officeQuery) &&
+        !matchesLocationName(officeQuery, record.m_jilla, record.m_pradesh)
       ) return false;
       if (
         monitorQuery &&
@@ -261,10 +333,7 @@ export function CitizenCharterMonitoringView({
       filteredRecords
         .filter((record) => {
           const recordNotes = notesByRecord.get(record.timestamp) || createEmptyCitizenCharterNotes();
-          return (
-            Object.values(recordNotes).some((value) => value.trim()) ||
-            getCitizenCharterProblemTags(record, recordNotes).length > 0
-          );
+          return getVisibleCitizenCharterNotes(recordNotes).length > 0;
         })
         .filter((record) => {
           if (problemTagFilter === 'all') return true;
@@ -305,26 +374,35 @@ export function CitizenCharterMonitoringView({
   const questionTotal = questionCounts.reduce((sum, count) => sum + count, 0);
   const questionColors = ['#2448b7', '#0e91a8', '#19a456', '#de7900'];
   let chartDegree = 0;
-  const donutStops = questionCounts.map((count, index) => {
+  const donutSlices = questionCounts.map((count, index) => {
+    const start = chartDegree;
     const end = chartDegree + (questionTotal ? (count / questionTotal) * 360 : 0);
-    const stop = `${questionColors[index % questionColors.length]} ${chartDegree}deg ${end}deg`;
     chartDegree = end;
-    return stop;
-  });
-  const donutBackground = questionTotal
-    ? `conic-gradient(${donutStops.join(', ')})`
-    : 'conic-gradient(#cbd5e1 0deg 360deg)';
+    return {
+      index,
+      count,
+      label: chartQuestion.options[index],
+      color: questionColors[index % questionColors.length],
+      percent: percentage(count, questionTotal),
+      path: count > 0 ? donutSegmentPath(start, end) : '',
+    };
+  }).filter((slice) => slice.count > 0);
+  const activeDonutSlice = donutSlices.find(
+    (slice) => slice.index === (hoveredDonutSlice ?? selectedDonutSlice)
+  );
 
   const facility = CITIZEN_CHARTER_FACILITIES.find((item) => item.key === facilityForChart) || CITIZEN_CHARTER_FACILITIES[0];
-  const facilityCounts = reportData.facilityAnalyses
-    .find((analysis) => analysis.key === facility.key)?.options.map((option) => option.count) || [];
+  const selectedFacilityAnalysis = reportData.facilityAnalyses
+    .find((analysis) => analysis.key === facility.key);
+  const facilityOptions = selectedFacilityAnalysis?.options || [];
+  const facilityCounts = facilityOptions.map((option) => option.count);
   const maxFacilityCount = Math.max(1, ...facilityCounts);
   const facilityColors = ['#2448b7', '#dc2626', '#de7900'];
 
   const resetFilters = () => {
     setFromDate('');
     setToDate('');
-    setFiscalYearFilter('');
+    setFiscalYearFilter('all');
     setProvinceFilter('');
     setDistrictFilter('');
     setLocalLevelFilter('');
@@ -504,7 +582,7 @@ export function CitizenCharterMonitoringView({
       const reportDate = getCurrentNepaliDate();
       const filters = getReportFilterSummary([
         { label: 'मिति', value: [fromDate, toDate].filter(Boolean).join(' – ') },
-        { label: 'आ.व.', value: fiscalYearFilter },
+        { label: 'आ.व.', value: FISCAL_YEAR_OPTIONS.find((option) => option.value === fiscalYearFilter)?.label || '' },
         { label: 'प्रदेश', value: provinceFilter },
         { label: 'जिल्ला', value: districtFilter },
         { label: 'स्थानीय तह', value: localLevelFilter },
@@ -832,9 +910,8 @@ export function CitizenCharterMonitoringView({
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
               आर्थिक वर्ष
-              <select value={fiscalYearFilter} onChange={(event) => { setFiscalYearFilter(event.target.value); setPage(1); }} className="monitoring-input">
-                <option value="">सबै आ.व.</option>
-                {fiscalYearOptions.map((year) => <option key={year} value={year}>{year}</option>)}
+              <select value={fiscalYearFilter} onChange={(event) => { setFiscalYearFilter(event.target.value as FiscalYearFilter); setPage(1); }} className="monitoring-input">
+                {FISCAL_YEAR_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
             </label>
             <label className="space-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
@@ -875,6 +952,9 @@ export function CitizenCharterMonitoringView({
               <input value={monitorFilter} onChange={(event) => { setMonitorFilter(event.target.value); setPage(1); }} placeholder="अनुगमनकर्ताको नाम" className="monitoring-input" />
             </label>
           </div>
+          {fiscalYearFilter !== 'all' && filteredRecords.length === 0 && (
+            <p className="mt-3 text-xs text-slate-500">चयन गरिएको आर्थिक वर्ष र अन्य फिल्टरअनुसार तथ्याङ्क उपलब्ध छैन।</p>
+          )}
         </section>
       ) : (
         <button type="button" onClick={() => setFilterOpen(true)} className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-left text-sm font-semibold shadow-sm dark:border-slate-800 dark:bg-slate-900">
@@ -958,10 +1038,14 @@ export function CitizenCharterMonitoringView({
           <section className="grid gap-4 lg:grid-cols-2">
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">अनुगमन विषयगत विश्लेषण</h2>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">अनुगमनको विषयगत विश्लेषण</h2>
                 <select
                   value={questionForChart}
-                  onChange={(event) => setQuestionForChart(event.target.value as typeof questionForChart)}
+                  onChange={(event) => {
+                    setQuestionForChart(event.target.value as typeof questionForChart);
+                    setHoveredDonutSlice(null);
+                    setSelectedDonutSlice(null);
+                  }}
                   className="monitoring-input w-auto min-w-40"
                   aria-label="विश्लेषणका लागि प्रश्न छान्नुहोस्"
                 >
@@ -969,10 +1053,49 @@ export function CitizenCharterMonitoringView({
                 </select>
               </div>
               <div className="mt-4 flex flex-col items-center gap-4 sm:flex-row">
-                <div className="relative h-36 w-36 shrink-0 rounded-full" style={{ background: donutBackground }}>
-                  <div className="absolute inset-5 flex flex-col items-center justify-center rounded-full bg-white text-center dark:bg-slate-900">
+                <div className="relative h-36 w-36 shrink-0">
+                  <svg viewBox="0 0 144 144" className="h-36 w-36 overflow-visible" role="group" aria-label={`${chartQuestion.label} विश्लेषण`}>
+                    {questionTotal > 0 ? donutSlices.map((slice) => (
+                      <path
+                        key={slice.index}
+                        d={slice.path}
+                        fill={slice.color}
+                        fillRule="evenodd"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`${slice.label}: ${latinToDevanagari(slice.count)} (${latinToDevanagari(slice.percent.toFixed(1))}%)`}
+                        aria-pressed={selectedDonutSlice === slice.index}
+                        className="cursor-pointer outline-none transition-opacity hover:opacity-90 focus-visible:opacity-90"
+                        onPointerEnter={() => setHoveredDonutSlice(slice.index)}
+                        onPointerLeave={() => setHoveredDonutSlice(null)}
+                        onFocus={() => setHoveredDonutSlice(slice.index)}
+                        onBlur={() => setHoveredDonutSlice(null)}
+                        onClick={() => setSelectedDonutSlice((current) => current === slice.index ? null : slice.index)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            setSelectedDonutSlice((current) => current === slice.index ? null : slice.index);
+                          } else if (event.key === 'Escape') {
+                            setHoveredDonutSlice(null);
+                            setSelectedDonutSlice(null);
+                          }
+                        }}
+                      />
+                    )) : (
+                      <circle cx="72" cy="72" r="57" fill="none" stroke="#cbd5e1" strokeWidth="30" />
+                    )}
+                  </svg>
+                  {activeDonutSlice && (
+                    <div role="status" className="pointer-events-none absolute left-1/2 top-0 z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-lg bg-slate-900 px-3 py-2 text-center text-xs text-white shadow-lg dark:bg-slate-700">
+                      <span className="block font-semibold">{activeDonutSlice.label}</span>
+                      <span className="block tabular-nums">
+                        {latinToDevanagari(activeDonutSlice.count)} · {latinToDevanagari(activeDonutSlice.percent.toFixed(1))}%
+                      </span>
+                    </div>
+                  )}
+                  <div className="absolute inset-[30px] flex flex-col items-center justify-center rounded-full bg-white text-center dark:bg-slate-900">
                     <strong className="text-xl tabular-nums text-slate-900 dark:text-slate-100">{latinToDevanagari(questionTotal)}</strong>
-                    <span className="text-[10px] text-slate-500">जवाफ</span>
+                    <span className="text-[10px] text-slate-500">अनुगमन</span>
                   </div>
                 </div>
                 <ChartLegend
@@ -984,7 +1107,7 @@ export function CitizenCharterMonitoringView({
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">कार्यालय भौतिक तथा सेवाग्राही सुविधा</h2>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">कार्यालयको भौतिक तथा सेवाग्राही सुविधा</h2>
                 <select
                   value={facilityForChart}
                   onChange={(event) => setFacilityForChart(event.target.value as typeof facilityForChart)}
@@ -994,12 +1117,13 @@ export function CitizenCharterMonitoringView({
                   {CITIZEN_CHARTER_FACILITIES.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
                 </select>
               </div>
-              <div className="mt-4 flex h-36 items-end justify-around gap-4 border-b border-slate-100 px-4 dark:border-slate-800">
-                {facilityCounts.map((count, index) => (
-                  <div key={CITIZEN_CHARTER_FACILITY_OPTIONS[index]} className="flex h-full flex-1 flex-col items-center justify-end gap-2">
-                    <span className="text-[11px] font-semibold tabular-nums text-slate-700 dark:text-slate-300">{count ? latinToDevanagari(count) : ''}</span>
-                    <span className="w-full max-w-16 rounded-t-md" style={{ height: count ? `${Math.max(8, (count / maxFacilityCount) * 90)}px` : '2px', backgroundColor: facilityColors[index] }} />
-                    <span className="h-7 text-center text-[10px] leading-3 text-slate-500">{CITIZEN_CHARTER_FACILITY_OPTIONS[index]}</span>
+              <h3 className="mt-4 text-center text-sm font-semibold text-slate-800 dark:text-slate-200">{facility.label}</h3>
+              <div className="mt-2 flex h-36 items-end justify-around gap-4 border-b border-slate-100 px-4 dark:border-slate-800">
+                {facilityOptions.map((option, index) => (
+                  <div key={option.category} className="flex h-full flex-1 flex-col items-center justify-end gap-2">
+                    <span className="text-[11px] font-semibold tabular-nums text-slate-700 dark:text-slate-300">{option.count ? latinToDevanagari(option.count) : ''}</span>
+                    <span className="w-full max-w-16 rounded-t-md" style={{ height: option.count ? `${Math.max(8, (option.count / maxFacilityCount) * 90)}px` : '2px', backgroundColor: facilityColors[index % facilityColors.length] }} />
+                    <span className="h-7 text-center text-[10px] leading-3 text-slate-500">{option.label}</span>
                   </div>
                 ))}
               </div>
@@ -1007,85 +1131,6 @@ export function CitizenCharterMonitoringView({
           </section>
         </>
       )}
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">समस्या, सुधार र अनुगमनकर्ता टिप्पणी</h2>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">वास्तविक अनुगमन अभिलेख र प्रश्नका उत्तरबाट विषयगत संकेत देखाइएको छ।</p>
-          </div>
-          <span className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300">
-            {latinToDevanagari(issueRecords.length)} सम्बन्धित अभिलेख
-          </span>
-        </div>
-        <div className="mb-4 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setProblemTagFilter('all')}
-            aria-pressed={problemTagFilter === 'all'}
-            className={`rounded-full border px-3 py-1.5 text-[11px] font-medium ${problemTagFilter === 'all' ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'}`}
-          >
-            सबै विषय
-          </button>
-          {CITIZEN_CHARTER_PROBLEM_TAGS.map((tag) => (
-            <button
-              type="button"
-              key={tag.key}
-              onClick={() => setProblemTagFilter((current) => current === tag.key ? 'all' : tag.key)}
-              aria-pressed={problemTagFilter === tag.key}
-              className={`rounded-full border px-3 py-1.5 text-[11px] font-medium ${problemTagFilter === tag.key ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'}`}
-            >
-              {tag.label} ({latinToDevanagari(problemTagCounts[tag.key])})
-            </button>
-          ))}
-        </div>
-        {issueRecords.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-slate-300 px-4 py-8 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
-            हालका फिल्टरमा समस्या, सुधार वा टिप्पणी भएका अभिलेख भेटिएनन्।
-          </p>
-        ) : (
-          <div className="grid gap-3 xl:grid-cols-3">
-            {issueRecords.map((record) => {
-              const recordNotes = notesByRecord.get(record.timestamp) || createEmptyCitizenCharterNotes();
-              const tags = getCitizenCharterProblemTags(record, recordNotes);
-              return (
-                <article key={record.timestamp} className="min-w-0 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
-                  <div className="flex items-start justify-between gap-2">
-                    <button type="button" onClick={() => setViewing(record)} className="min-w-0 text-left">
-                      <strong className="block truncate text-xs text-slate-900 hover:text-blue-700 dark:text-slate-100 dark:hover:text-blue-300">{record.m_office}</strong>
-                      <span className="mt-1 block text-[10px] text-slate-500 dark:text-slate-400">
-                        {record.m_jilla} · {formatBSDateDisplay(record.m_date)}
-                      </span>
-                    </button>
-                    {recordNotes.implementationStatus && (
-                      <span className="shrink-0 rounded-full bg-amber-100 px-2 py-1 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
-                        {recordNotes.implementationStatus}
-                      </span>
-                    )}
-                  </div>
-                  {tags.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1">
-                      {tags.map((key) => (
-                        <span key={key} className="rounded-full bg-slate-100 px-2 py-0.5 text-[9px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                          {CITIZEN_CHARTER_PROBLEM_TAGS.find((tag) => tag.key === key)?.label}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  <dl className="mt-3 space-y-2">
-                    <Detail label="मुख्य समस्या" value={recordNotes.mainProblems} />
-                    <Detail label="कार्यान्वयन अवरोध" value={recordNotes.obstacles} />
-                    <Detail label="सुधार सुझाव/निर्देशन" value={recordNotes.suggestions} />
-                    <Detail label="कार्यालयको सुधारात्मक कार्य" value={recordNotes.correctiveActions} />
-                    <Detail label="अनुगमनकर्ता टिप्पणी/निष्कर्ष" value={[recordNotes.monitorComment, recordNotes.conclusion].filter(Boolean).join('\n')} />
-                    <Detail label="थप अनुगमन" value={recordNotes.followUp} />
-                  </dl>
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </section>
 
       <section ref={mapReportRef} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -1297,6 +1342,83 @@ export function CitizenCharterMonitoringView({
         )}
       </section>
 
+      <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">समस्या, सुधार र अनुगमनकर्ता टिप्पणी</h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">वास्तविक अनुगमन अभिलेख र प्रश्नका उत्तरबाट विषयगत संकेत देखाइएको छ।</p>
+          </div>
+          <span className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] text-slate-600 dark:border-slate-700 dark:text-slate-300">
+            {latinToDevanagari(issueRecords.length)} सम्बन्धित अभिलेख
+          </span>
+        </div>
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => setProblemTagFilter('all')}
+            aria-pressed={problemTagFilter === 'all'}
+            className={`rounded-full border px-2.5 py-1 text-[10px] font-medium ${problemTagFilter === 'all' ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'}`}
+          >
+            सबै विषय
+          </button>
+          {CITIZEN_CHARTER_PROBLEM_TAGS.map((tag) => (
+            <button
+              type="button"
+              key={tag.key}
+              onClick={() => setProblemTagFilter((current) => current === tag.key ? 'all' : tag.key)}
+              aria-pressed={problemTagFilter === tag.key}
+              className={`rounded-full border px-2.5 py-1 text-[10px] font-medium ${problemTagFilter === tag.key ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'}`}
+            >
+              {tag.label} ({latinToDevanagari(problemTagCounts[tag.key])})
+            </button>
+          ))}
+        </div>
+        {issueRecords.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-slate-300 px-3 py-5 text-center text-[10px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
+            हालका फिल्टरमा समस्या, सुधार वा टिप्पणी भएका अभिलेख भेटिएनन्।
+          </p>
+        ) : (
+          <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+            {issueRecords.map((record) => {
+              const recordNotes = notesByRecord.get(record.timestamp) || createEmptyCitizenCharterNotes();
+              const tags = getCitizenCharterProblemTags(record, recordNotes);
+              const visibleFields = getVisibleCitizenCharterNotes(recordNotes);
+              return (
+                <article key={record.timestamp} className="min-w-0 rounded-lg border border-slate-200 p-2.5 dark:border-slate-700">
+                  <div className="flex items-start justify-between gap-2">
+                    <button type="button" onClick={() => setViewing(record)} className="min-w-0 text-left">
+                      <strong className="block truncate text-[10.5px] leading-4 text-slate-900 hover:text-blue-700 dark:text-slate-100 dark:hover:text-blue-300">{record.m_office}</strong>
+                      <span className="block text-[8.4px] leading-3 text-slate-500 dark:text-slate-400">
+                        {record.m_jilla} · {formatBSDateDisplay(record.m_date)}
+                      </span>
+                    </button>
+                    {hasVisibleText(recordNotes.implementationStatus) && (
+                      <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[8.4px] leading-3 font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+                        {recordNotes.implementationStatus.trim()}
+                      </span>
+                    )}
+                  </div>
+                  {tags.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {tags.map((key) => (
+                        <span key={key} className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[8.4px] leading-3 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          {CITIZEN_CHARTER_PROBLEM_TAGS.find((tag) => tag.key === key)?.label}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <dl className="mt-1.5 space-y-1">
+                    {visibleFields.map((field) => (
+                      <Detail key={field.label} label={field.label} value={field.value} />
+                    ))}
+                  </dl>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
       <Modal
         open={modalOpen}
         onClose={closeForm}
@@ -1319,7 +1441,7 @@ export function CitizenCharterMonitoringView({
             <h3 className="border-b border-slate-200 bg-slate-50 px-4 py-3 font-bold dark:border-slate-700 dark:bg-slate-950">स्थान र अनुगमनकर्ताको विवरण</h3>
             <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
               <FormField label="प्रदेश *">
-                <select required value={form.m_pradesh} onChange={(event) => {
+                <select required value={normalizeProvinceName(form.m_pradesh)} onChange={(event) => {
                   setField('m_pradesh', event.target.value);
                   setField('m_jilla', '');
                   setField('m_sthaaniya', '');
@@ -1329,18 +1451,18 @@ export function CitizenCharterMonitoringView({
                 </select>
               </FormField>
               <FormField label="जिल्ला *">
-                <select required value={form.m_jilla} onChange={(event) => {
+                <select required value={normalizedFormDistrict} onChange={(event) => {
                   setField('m_jilla', event.target.value);
                   setField('m_sthaaniya', '');
                 }} disabled={!form.m_pradesh} className="monitoring-input">
                   <option value="">जिल्ला छान्नुहोस्</option>
-                  {(DISTRICTS_BY_PROVINCE[Number(Object.entries(PROVINCES).find(([, name]) => name === form.m_pradesh)?.[0])] || []).map((district) => <option key={district} value={district}>{district}</option>)}
+                  {(DISTRICTS_BY_PROVINCE[Number(formProvinceCode)] || []).map((district) => <option key={district} value={district}>{district}</option>)}
                 </select>
               </FormField>
               <FormField label="स्थानीय तह *">
                 <select required value={form.m_sthaaniya} onChange={(event) => setField('m_sthaaniya', event.target.value)} disabled={!form.m_jilla} className="monitoring-input">
                   <option value="">स्थानीय तह छान्नुहोस्</option>
-                  {(MUNICIPALITIES_BY_PROVINCE[Number(Object.entries(PROVINCES).find(([, name]) => name === form.m_pradesh)?.[0])]?.[form.m_jilla] || []).map((localLevel) => <option key={localLevel} value={localLevel}>{localLevel}</option>)}
+                  {(MUNICIPALITIES_BY_PROVINCE[Number(formProvinceCode)]?.[normalizedFormDistrict] || []).map((localLevel) => <option key={localLevel} value={localLevel}>{localLevel}</option>)}
                 </select>
               </FormField>
               <FormField label="कार्यालयको नाम *">
@@ -1396,19 +1518,13 @@ export function CitizenCharterMonitoringView({
             <h3 className="border-b border-slate-200 bg-slate-50 px-4 py-3 font-bold dark:border-slate-700 dark:bg-slate-950">१३. सेवाग्राही सुविधाको लागि गरिएका व्यवस्था</h3>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[560px] table-fixed text-center">
-                <thead className="bg-slate-50 dark:bg-slate-950">
-                  <tr>
-                    <th className="w-[34%] px-3 py-3 text-left">सुविधा</th>
-                    {CITIZEN_CHARTER_FACILITY_OPTIONS.map((option) => <th key={option} className="px-3 py-3">{option}</th>)}
-                  </tr>
-                </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                   {CITIZEN_CHARTER_FACILITIES.map((item) => (
                     <tr key={item.key}>
-                      <th scope="row" className="px-3 py-2.5 text-left font-medium">{item.label}</th>
+                      <th scope="row" className="w-[34%] px-3 py-2.5 text-left font-medium">{item.label}</th>
                       {CITIZEN_CHARTER_FACILITY_OPTIONS.map((option) => (
                         <td key={option} className="p-0">
-                          <label className="flex min-h-11 w-full cursor-pointer items-center justify-center hover:bg-blue-50/70 dark:hover:bg-blue-950/30" aria-label={`${item.label}: ${option}`}>
+                          <label className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-1 px-1 text-[11px] leading-4 hover:bg-blue-50/70 dark:hover:bg-blue-950/30" aria-label={`${item.label}: ${getCitizenCharterFacilityOptionLabel(item.key, option)}`}>
                             <input
                               type="radio"
                               name={item.key}
@@ -1417,6 +1533,7 @@ export function CitizenCharterMonitoringView({
                               onChange={() => setField(item.key, option)}
                               className="h-4 w-4 accent-blue-700"
                             />
+                            <span>{getCitizenCharterFacilityOptionLabel(item.key, option)}</span>
                           </label>
                         </td>
                       ))}
@@ -1571,10 +1688,12 @@ function NumberInput({ value, onChange }: { value: string; onChange: (value: str
 }
 
 function Detail({ label, value }: { label: string; value: string | undefined }) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text) return null;
   return (
-    <div className="grid gap-1 sm:grid-cols-[minmax(120px,40%)_1fr]">
-      <dt className="font-semibold text-slate-600 dark:text-slate-400">{label}</dt>
-      <dd className="whitespace-pre-wrap text-slate-900 dark:text-slate-100">{value || '—'}</dd>
+    <div className="grid gap-0.5 sm:grid-cols-[minmax(108px,38%)_1fr]">
+      <dt className="text-[8.4px] font-semibold leading-3 text-slate-600 dark:text-slate-400">{label}</dt>
+      <dd className="whitespace-pre-wrap text-[8.4px] leading-[12px] text-slate-900 dark:text-slate-100">{text}</dd>
     </div>
   );
 }

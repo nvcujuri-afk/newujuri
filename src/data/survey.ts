@@ -239,10 +239,14 @@ export function serializeSurveySelections(values: readonly string[]): string {
   return values.join(' | ');
 }
 
+export function normalizeSurveyValue(value: string): string {
+  return value.normalize('NFC').trim().replace(/\s+/gu, ' ');
+}
+
 export function parseSurveySelections(value: string): string[] {
   return value
     .split(/\s*\|\s*|\r?\n/)
-    .map((item) => item.trim())
+    .map(normalizeSurveyValue)
     .filter(Boolean);
 }
 
@@ -286,7 +290,9 @@ export function analyzeNegativeSatisfactionReasons(records: readonly SurveyRecor
   totalDissatisfied: number;
   reasonCounts: number[];
 } {
-  const dissatisfiedRecords = records.filter((record) => record.main_satisfaction === 'असन्तुष्ट');
+  const dissatisfiedRecords = records.filter(
+    (record) => normalizeSurveyValue(record.main_satisfaction) === 'असन्तुष्ट'
+  );
   const counts = new Map(SURVEY_OPTIONS.negativeSatisfactionReasons.map((reason) => [reason, 0]));
   dissatisfiedRecords.forEach((record) => {
     const selectedReasons = new Set(parseNegativeSatisfactionReasons(record.santushti_negative).reasons);

@@ -26,17 +26,21 @@ import {
 import { chatWithNvcAssistant } from '../services/aiService';
 import {
   DISTRICTS_BY_PROVINCE,
+  getCanonicalProvinceName,
   MUNICIPALITIES_BY_PROVINCE,
   PROVINCES,
   SHAKHA,
   getProvinceForDistrict,
+  matchesLocationName,
   normalizeDistrictName,
+  normalizeProvinceName,
 } from '../data/nepalData';
 import {
   EmployeeMonitoringChoroplethMap,
 } from './HotspotMapView';
 import type {
   EmployeeMonitoringRecord,
+  FiscalYearFilter,
   MonitoringEmployeeEntry,
   User,
 } from '../types/nvc';
@@ -60,6 +64,9 @@ import {
 } from '../utils/dashboardPptx';
 import {
   formatBSDateDisplay,
+  FISCAL_YEAR_OPTIONS,
+  filterRecordsByFiscalYear,
+  getFiscalYearFromBSDate,
   getCurrentNepaliDate,
   latinToDevanagari,
   normalizeDateToBSISO,
@@ -93,7 +100,8 @@ const EMPTY_EMPLOYEE: ViolationRow = {
 };
 
 function provinceCodeForName(province: string | undefined): number {
-  const found = Object.entries(PROVINCES).find(([, name]) => name === province);
+  const normalizedProvince = normalizeProvinceName(province);
+  const found = Object.entries(PROVINCES).find(([, name]) => name === normalizedProvince);
   return found ? Number(found[0]) : 0;
 }
 
@@ -332,7 +340,12 @@ export function TimeDressMonitoringView({
   const [pptxExporting, setPptxExporting] = useState(false);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
-  const [monthFilter, setMonthFilter] = useState(initialMonthFilter);
+  const [fiscalYearFilter, setFiscalYearFilter] = useState<FiscalYearFilter>(() => {
+    const presetYear = initialMonthFilter
+      ? getFiscalYearFromBSDate(`${initialMonthFilter}-01`)
+      : '';
+    return FISCAL_YEAR_OPTIONS.find((option) => option.value === presetYear)?.value || 'all';
+  });
   const [provinceFilter, setProvinceFilter] = useState('');
   const [districtFilter, setDistrictFilter] = useState('');
   const [localLevelFilter, setLocalLevelFilter] = useState('');
@@ -368,16 +381,19 @@ export function TimeDressMonitoringView({
     const officeQuery = officeFilter.trim().toLocaleLowerCase();
     const employeeQuery = employeeFilter.trim().toLocaleLowerCase();
     const seenIds = new Set<string>();
-    return records.filter((record) => {
+    return filterRecordsByFiscalYear(
+      records,
+      fiscalYearFilter,
+      (record) => normalizeDateToBSISO(record.date)
+    ).filter((record) => {
       if (record.id) {
         if (seenIds.has(record.id)) return false;
         seenIds.add(record.id);
       }
       const date = normalizeDateToBSISO(record.date);
-      if (monthFilter && !date.startsWith(monthFilter)) return false;
       if (fromDate && date < fromDate) return false;
       if (toDate && date > toDate) return false;
-      if (provinceFilter && record.province !== provinceFilter) return false;
+      if (provinceFilter && getCanonicalProvinceName(record.province, record.district) !== provinceFilter) return false;
       if (
         districtFilter &&
         (normalizeDistrictName(record.district || '') || record.district) !== districtFilter
@@ -386,7 +402,10 @@ export function TimeDressMonitoringView({
       if (categoryFilter && categoryCount(record, categoryFilter) === 0) return false;
       if (
         officeQuery &&
-        !`${record.officeName} ${record.district || ''} ${record.localLevel || ''}`.toLocaleLowerCase().includes(officeQuery)
+        !`${record.officeName} ${record.district || ''} ${normalizeDistrictName(record.district)} ${getCanonicalProvinceName(record.province, record.district)} ${record.localLevel || ''}`
+          .toLocaleLowerCase()
+          .includes(officeQuery) &&
+        !matchesLocationName(officeQuery, record.district, record.province)
       ) return false;
       if (
         employeeQuery &&
@@ -396,7 +415,7 @@ export function TimeDressMonitoringView({
     });
   }, [
     records,
-    monthFilter,
+    fiscalYearFilter,
     fromDate,
     toDate,
     provinceFilter,
@@ -427,9 +446,10 @@ export function TimeDressMonitoringView({
     const searched = query
       ? cardFiltered.filter((record) => {
           const employeeText = getEntries(record).map((entry) => `${entry.name} ${entry.post}`).join(' ');
-          return `${record.date} ${record.officeName} ${record.province || ''} ${record.district || ''} ${record.localLevel || ''} ${employeeText}`
-            .toLocaleLowerCase()
-            .includes(query);
+          const haystack = `${record.date} ${record.officeName} ${record.province || ''} ${getCanonicalProvinceName(record.province, record.district)} ${record.district || ''} ${normalizeDistrictName(record.district)} ${record.localLevel || ''} ${employeeText}`
+            .toLocaleLowerCase();
+          return haystack.includes(query) ||
+            matchesLocationName(query, record.district, record.province);
         })
       : cardFiltered;
     return searched.sort((a, b) => {
@@ -444,8 +464,9 @@ export function TimeDressMonitoringView({
   const filterDistrictOptions = provinceFilter
     ? DISTRICTS_BY_PROVINCE[provinceCodeForName(provinceFilter)] || []
     : [];
-  const formLocalLevels = form.district && provinceCode
-    ? MUNICIPALITIES_BY_PROVINCE[provinceCode]?.[form.district] || []
+  const normalizedFormDistrict = normalizeDistrictName(form.district);
+  const formLocalLevels = normalizedFormDistrict && provinceCode
+    ? MUNICIPALITIES_BY_PROVINCE[provinceCode]?.[normalizedFormDistrict] || []
     : [];
   const filterLocalLevels = districtFilter && provinceFilter
     ? MUNICIPALITIES_BY_PROVINCE[provinceCodeForName(provinceFilter)]?.[districtFilter] || []
@@ -458,7 +479,7 @@ export function TimeDressMonitoringView({
   const resetFilters = () => {
     setFromDate('');
     setToDate('');
-    setMonthFilter('');
+    setFiscalYearFilter('all');
     setProvinceFilter('');
     setDistrictFilter('');
     setLocalLevelFilter('');
@@ -696,7 +717,7 @@ export function TimeDressMonitoringView({
     try {
       const reportDate = getCurrentNepaliDate();
       const filters = getReportFilterSummary([
-        { label: 'महिना', value: monthFilter },
+        { label: 'आर्थिक वर्ष', value: FISCAL_YEAR_OPTIONS.find((option) => option.value === fiscalYearFilter)?.label || '' },
         { label: 'मिति', value: [fromDate, toDate].filter(Boolean).join(' – ') },
         { label: 'प्रदेश', value: provinceFilter },
         { label: 'जिल्ला', value: districtFilter },
@@ -896,8 +917,10 @@ export function TimeDressMonitoringView({
           </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
             <label className="space-y-1 text-[11px] font-medium text-slate-500">
-              <span>महिना (वि.सं.)</span>
-              <input type="month" value={monthFilter} onChange={(event) => { setMonthFilter(event.target.value); setPage(1); }} className="monitoring-input" />
+              <span>आर्थिक वर्ष</span>
+              <select value={fiscalYearFilter} onChange={(event) => { setFiscalYearFilter(event.target.value as FiscalYearFilter); setPage(1); }} className="monitoring-input">
+                {FISCAL_YEAR_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
             </label>
             <label className="space-y-1 text-[11px] font-medium text-slate-500">
               <span>देखि मिति (वि.सं.)</span>
@@ -944,6 +967,9 @@ export function TimeDressMonitoringView({
               <input value={employeeFilter} onChange={(event) => { setEmployeeFilter(event.target.value); setPage(1); }} placeholder="कर्मचारी खोज्नुहोस्..." className="monitoring-input" />
             </label>
           </div>
+          {fiscalYearFilter !== 'all' && filteredRecords.length === 0 && (
+            <p className="mt-3 text-xs text-slate-500">चयन गरिएको आर्थिक वर्ष र अन्य फिल्टरअनुसार तथ्याङ्क उपलब्ध छैन।</p>
+          )}
         </section>
       )}
 
@@ -1271,7 +1297,7 @@ export function TimeDressMonitoringView({
                 </select>
               </FieldCell>
               <FieldCell label="जिल्ला *">
-                <select required value={form.district || ''} onChange={(event) => { updateForm('district', event.target.value); updateForm('localLevel', ''); }} className="monitoring-input" disabled={!provinceCode}>
+                <select required value={normalizedFormDistrict} onChange={(event) => { updateForm('district', event.target.value); updateForm('localLevel', ''); }} className="monitoring-input" disabled={!provinceCode}>
                   <option value="">जिल्ला छान्नुहोस्</option>
                   {districtOptions.map((district) => <option key={district} value={district}>{district}</option>)}
                 </select>
