@@ -28,7 +28,13 @@ import {
   normalizeDistrictName,
   parentMahashakhaForShakha,
 } from '../data/nepalData';
-import type { Complaint, ComplaintStatus, User } from '../types/nvc';
+import type {
+  Complaint,
+  ComplaintAssignmentHistory,
+  ComplaintStatus,
+  ComplaintStatusHistory,
+  User,
+} from '../types/nvc';
 import {
   exportComplaintsToExcel,
   exportSelectedComplaintsSamitiPdf,
@@ -46,12 +52,19 @@ import {
   normalizeDateToBSISO,
 } from '../utils/nepaliCalendar';
 import { classifyComplaintCategory } from '../utils/complaintCategory';
+import {
+  assignmentStatusLabelNepali,
+  matchesOfficerIdentity,
+  resolveComplaintAssignment,
+} from '../utils/complaintAssignment';
 import { EmptyState, Modal, NepaliDatePicker, StatusLabel } from './ui/Primitives';
 
 interface ComplaintsViewProps {
   user: User;
   complaints: Complaint[];
   users?: User[];
+  assignmentHistory?: ComplaintAssignmentHistory[];
+  statusHistory?: ComplaintStatusHistory[];
   initialStatusFilter?: string;
   initialAgeFilter?: '' | 'overdue_180' | 'critical_365';
   initialDistrictFilter?: string;
@@ -83,6 +96,8 @@ export function ComplaintsView({
   user,
   complaints,
   users = [],
+  assignmentHistory = [],
+  statusHistory = [],
   initialStatusFilter = '',
   initialAgeFilter = '',
   initialDistrictFilter = '',
@@ -213,10 +228,11 @@ export function ComplaintsView({
 
     const list = complaints.filter((c) => {
       if (user.role === 'officer') {
-        const assignedTo = c.assignedTo?.trim().toLowerCase();
-        const createdBy = c.createdBy?.trim().toLowerCase();
-        const username = user.username.trim().toLowerCase();
-        if (assignedTo !== username && createdBy !== username) return false;
+        if (c.assignedTo?.trim()) {
+          if (!matchesOfficerIdentity(c.assignedTo, user, users)) return false;
+        } else if (!matchesOfficerIdentity(c.createdBy, user, users)) {
+          return false;
+        }
       }
       if (mahashakhaFilter && canonicalMahashakha(c.mahashakha) !== canonicalMahashakha(mahashakhaFilter)) return false;
       if (statusFilter && c.status !== statusFilter) return false;
@@ -229,8 +245,12 @@ export function ComplaintsView({
       if (sourceFilter && c.source !== sourceFilter) return false;
       if (shakhaFilter && c.shakha !== shakhaFilter) return false;
       if (officerFilter === '__unassigned' && c.assignedTo?.trim()) return false;
-      if (officerFilter && officerFilter !== '__unassigned' &&
-          c.assignedTo?.trim().toLowerCase() !== officerFilter.trim().toLowerCase()) return false;
+      if (officerFilter && officerFilter !== '__unassigned') {
+        const targetOfficer = availableOfficers.find(
+          (o) => o.username.trim().toLowerCase() === officerFilter.trim().toLowerCase()
+        ) || { username: officerFilter, name: officerFilter };
+        if (!matchesOfficerIdentity(c.assignedTo, targetOfficer, users)) return false;
+      }
       if (complaintIdSet.size && !complaintIdSet.has(c.id)) return false;
       if (ministryFilter && c.ministry !== ministryFilter) return false;
       if (
@@ -1209,6 +1229,63 @@ export function ComplaintsView({
               </div>
             </div>
 
+            {/* Current & Previous Assignment Summary (from ComplaintAssignmentHistory) */}
+            {(() => {
+              const resolved = resolveComplaintAssignment(
+                viewing,
+                assignmentHistory.filter(
+                  (a) => String(a.complaintId || '').trim() === String(viewing.id || '').trim()
+                )
+              );
+              return (
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/40">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-semibold text-slate-800 dark:text-slate-200">
+                      जिम्मेवारी (Assignment) विवरण
+                    </p>
+                    <span className="rounded bg-blue-100 px-2 py-0.5 text-[10px] font-medium text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
+                      {resolved.hasAssignment
+                        ? assignmentStatusLabelNepali(resolved.assignmentStatus)
+                        : 'जिम्मेवारी तोकिएको छैन'}
+                    </span>
+                  </div>
+                  {resolved.hasAssignment ? (
+                    <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                      <div>
+                        <span className="text-slate-500">हालको अधिकृत:</span>{' '}
+                        <strong className="text-slate-900 dark:text-white">
+                          {resolved.assignedTo || '-'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">Assignment मिति:</span>{' '}
+                        <span className="tabular-nums">
+                          {resolved.assignedAt ? formatBSDateDisplay(resolved.assignedAt) : '-'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">हालको महाशाखा:</span>{' '}
+                        <span>{resolved.mahashakha || '-'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">हालको शाखा:</span>{' '}
+                        <span>{resolved.shakha || '-'}</span>
+                      </div>
+                      {resolved.previousAssignedTo && (
+                        <div className="sm:col-span-2 text-[11px] text-slate-500">
+                          अघिल्लो जिम्मेवारी: <strong>{resolved.previousAssignedTo}</strong>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="mt-1.5 text-[11px] text-slate-500">
+                      यस उजुरीमा हालसम्म जिम्मेवारी तोकिएको छैन।
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
+
             <div>
               <p className="font-semibold text-slate-700 dark:text-slate-300">उजुरीको संक्षिप्त विवरण</p>
               <p className="mt-1 whitespace-pre-wrap rounded-lg border border-slate-200 p-3 leading-relaxed text-slate-800 dark:border-slate-800 dark:text-slate-200">
@@ -1249,6 +1326,113 @@ export function ComplaintsView({
                 </div>
               </div>
             )}
+
+            {/* Smart Complaint Tracking Timeline */}
+            {(() => {
+              const ageDays = getComplaintAgeDays(viewing);
+              const compAssignments = assignmentHistory.filter(
+                (a) => a.complaintId === viewing.id
+              );
+              const compStatuses = statusHistory.filter(
+                (s) => s.complaintId === viewing.id
+              );
+              const timelineEvents: Array<{
+                id: string;
+                date: string;
+                title: string;
+                detail: string;
+              }> = [
+                {
+                  id: `reg-${viewing.id}`,
+                  date: formatBSDateDisplay(viewing.date) || viewing.date || '-',
+                  title: 'उजुरी दर्ता',
+                  detail: `स्रोत: ${sourceLabelNepali(viewing.source)} · शाखा: ${viewing.shakha || '-'}`,
+                },
+              ];
+
+              compAssignments.forEach((a) => {
+                timelineEvents.push({
+                  id: `asg-${a.historyId}`,
+                  date: formatBSDateDisplay(a.assignedAt) || a.assignedAt || '-',
+                  title: `जिम्मेवारी तोकिएको (${a.assignedTo || '-'})`,
+                  detail: [
+                    a.assignedBy ? `तोक्ने: ${a.assignedBy}` : '',
+                    a.deadline ? `समयसीमा: ${formatBSDateDisplay(a.deadline)}` : '',
+                    a.assignmentRemarks || a.instructions || '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · '),
+                });
+              });
+
+              compStatuses.forEach((s) => {
+                timelineEvents.push({
+                  id: `sts-${s.historyId}`,
+                  date: formatBSDateDisplay(s.changedAt) || s.changedAt || '-',
+                  title: `अवस्था परिवर्तन: ${statusLabelNepali(s.newStatus)}`,
+                  detail: [s.changedBy ? `परिवर्तन गर्ने: ${s.changedBy}` : '', s.remarks || '']
+                    .filter(Boolean)
+                    .join(' · '),
+                });
+              });
+
+              if (viewing.decisionDate || viewing.status === 'resolved') {
+                timelineEvents.push({
+                  id: `dec-${viewing.id}`,
+                  date: formatBSDateDisplay(viewing.decisionDate || viewing.disposedAt) || '-',
+                  title: 'निर्णय / फर्छ्यौट',
+                  detail: viewing.finalDecision || viewing.decision || 'निर्णय सम्पन्न',
+                });
+              }
+
+              return (
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-semibold text-slate-800 dark:text-slate-200">
+                      स्मार्ट उजुरी ट्र्याकिङ Timeline
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                      <span className="rounded bg-slate-200 px-2 py-0.5 font-medium text-slate-700 tabular-nums dark:bg-slate-800 dark:text-slate-300">
+                        विचाराधीन अवधि: {latinToDevanagari(ageDays)} दिन
+                      </span>
+                      {viewing.status !== 'resolved' && ageDays >= 365 && (
+                        <span className="rounded bg-rose-100 px-2 py-0.5 font-semibold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                          अति-पुरानो (१ वर्ष+)
+                        </span>
+                      )}
+                      {viewing.status !== 'resolved' && ageDays >= 180 && ageDays < 365 && (
+                        <span className="rounded bg-amber-100 px-2 py-0.5 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                          १८०+ दिन पुरानो
+                        </span>
+                      )}
+                      {viewing.assignedTo && (
+                        <span className="rounded bg-blue-100 px-2 py-0.5 font-medium text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
+                          अधिकृत: {viewing.assignedTo}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-3 space-y-2 border-l-2 border-blue-200 pl-3 dark:border-blue-900">
+                    {timelineEvents.map((ev) => (
+                      <div key={ev.id} className="relative">
+                        <span className="absolute -left-[17px] top-1 h-2 w-2 rounded-full bg-blue-600" />
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-800 dark:text-slate-200">
+                            {ev.title}
+                          </span>
+                          <span className="text-[10px] text-slate-400 tabular-nums">{ev.date}</span>
+                        </div>
+                        {ev.detail && (
+                          <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                            {ev.detail}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
       </Modal>

@@ -1,0 +1,403 @@
+import {
+  getCanonicalProvinceName,
+  normalizeDistrictName,
+} from '../data/nepalData';
+import type {
+  CitizenCharterMonitoringRecord,
+  Complaint,
+  EmployeeMonitoringRecord,
+  FiscalYearFilter,
+  SurveyRecord,
+} from '../types/nvc';
+import {
+  normalizeOfficeName,
+  prepareCitizenCharterDashboardReport,
+  prepareEmployeeMonitoringDashboardReport,
+  prepareSurveyDashboardReport,
+} from './dashboardReportData';
+import {
+  DAYS_IN_BS_MONTH,
+  FISCAL_MONTH_ORDER,
+  NEPALI_MONTHS,
+  getCurrentNepaliDate,
+  matchesFiscalYear,
+  normalizeDateToBSISO,
+} from './nepaliCalendar';
+
+export type QuarterFilter = 'all' | 'Q1' | 'Q2' | 'Q3' | 'Q4';
+
+export interface DashboardFilterState {
+  fiscalYear: FiscalYearFilter;
+  year: string;
+  quarter: QuarterFilter;
+  month: string;
+  dateFrom: string;
+  dateTo: string;
+  province: string;
+  district: string;
+  officeOrShakha: string;
+}
+
+export const QUARTER_OPTIONS: Array<{ value: QuarterFilter; label: string; months: number[] }> = [
+  { value: 'all', label: 'सबै त्रैमासिक', months: [] },
+  { value: 'Q1', label: 'प्रथम त्रैमासिक (साउन–असोज)', months: [4, 5, 6] },
+  { value: 'Q2', label: 'दोस्रो त्रैमासिक (कार्तिक–पुष)', months: [7, 8, 9] },
+  { value: 'Q3', label: 'तेस्रो त्रैमासिक (माघ–चैत)', months: [10, 11, 12] },
+  { value: 'Q4', label: 'चौथो त्रैमासिक (बैशाख–असार)', months: [1, 2, 3] },
+];
+
+export function createDefaultDashboardFilters(
+  fiscalYear: FiscalYearFilter
+): DashboardFilterState {
+  return {
+    fiscalYear,
+    year: 'all',
+    quarter: 'all',
+    month: 'all',
+    dateFrom: '',
+    dateTo: '',
+    province: 'all',
+    district: 'all',
+    officeOrShakha: 'all',
+  };
+}
+
+function matchesDateCriteria(
+  rawDate: string | undefined,
+  filters: DashboardFilterState
+): boolean {
+  const hasDateFilter =
+    filters.year !== 'all' ||
+    filters.quarter !== 'all' ||
+    filters.month !== 'all' ||
+    Boolean(filters.dateFrom) ||
+    Boolean(filters.dateTo);
+
+  if (!hasDateFilter) return true;
+  const iso = normalizeDateToBSISO(rawDate);
+  if (!iso) return false;
+
+  const [yStr, mStr] = iso.split('-');
+  const monthNum = Number(mStr);
+
+  if (filters.year !== 'all' && yStr !== filters.year) return false;
+  if (filters.month !== 'all' && monthNum !== Number(filters.month)) return false;
+  if (filters.quarter !== 'all') {
+    const q = QUARTER_OPTIONS.find((item) => item.value === filters.quarter);
+    if (q && !q.months.includes(monthNum)) return false;
+  }
+  if (filters.dateFrom) {
+    const fromIso = normalizeDateToBSISO(filters.dateFrom) || filters.dateFrom;
+    if (iso < fromIso) return false;
+  }
+  if (filters.dateTo) {
+    const toIso = normalizeDateToBSISO(filters.dateTo) || filters.dateTo;
+    if (iso > toIso) return false;
+  }
+  return true;
+}
+
+function matchesLocationCriteria(
+  province: string | undefined,
+  district: string | undefined,
+  filters: DashboardFilterState
+): boolean {
+  if (filters.province !== 'all') {
+    const canonicalProv = getCanonicalProvinceName(province, district);
+    if (canonicalProv !== filters.province) return false;
+  }
+  if (filters.district !== 'all') {
+    const canonicalDist = normalizeDistrictName(district);
+    if (canonicalDist !== filters.district) return false;
+  }
+  return true;
+}
+
+export function filterDashboardComplaints(
+  complaints: readonly Complaint[],
+  filters: DashboardFilterState
+): Complaint[] {
+  return complaints.filter((c) => {
+    const regDate = c.date || c.dateNepali || c.entryDate || c.createdAt;
+    if (!matchesDateCriteria(regDate, filters)) return false;
+    if (!matchesLocationCriteria(c.province, c.district, filters)) return false;
+    if (filters.officeOrShakha !== 'all') {
+      const target = filters.officeOrShakha;
+      const matchesBranch =
+        c.shakha === target ||
+        c.assignedShakha === target ||
+        c.ministry === target;
+      if (!matchesBranch) return false;
+    }
+    return true;
+  });
+}
+
+export function filterDashboardSurveys(
+  surveys: readonly SurveyRecord[],
+  filters: DashboardFilterState
+): SurveyRecord[] {
+  return surveys.filter((s) => {
+    const dateVal = s.survey_date || s.timestamp;
+    if (filters.fiscalYear !== 'all') {
+      if (!matchesFiscalYear(dateVal, filters.fiscalYear)) return false;
+    }
+    if (!matchesDateCriteria(dateVal, filters)) return false;
+    if (!matchesLocationCriteria(s.pradesh, s.jilla, filters)) return false;
+    if (filters.officeOrShakha !== 'all') {
+      const norm = normalizeOfficeName(s.mukhya_karyalay || '')?.label || s.mukhya_karyalay;
+      if (norm !== filters.officeOrShakha) return false;
+    }
+    return true;
+  });
+}
+
+export function filterDashboardCharters(
+  charters: readonly CitizenCharterMonitoringRecord[],
+  filters: DashboardFilterState
+): CitizenCharterMonitoringRecord[] {
+  return charters.filter((c) => {
+    const dateVal = c.m_date || c.timestamp;
+    if (filters.fiscalYear !== 'all') {
+      if (!matchesFiscalYear(dateVal, filters.fiscalYear)) return false;
+    }
+    if (!matchesDateCriteria(dateVal, filters)) return false;
+    if (!matchesLocationCriteria(c.m_pradesh, c.m_jilla, filters)) return false;
+    if (filters.officeOrShakha !== 'all') {
+      const norm = normalizeOfficeName(c.m_office || '')?.label || c.m_office;
+      if (norm !== filters.officeOrShakha) return false;
+    }
+    return true;
+  });
+}
+
+export function filterDashboardEmployeeMonitoring(
+  records: readonly EmployeeMonitoringRecord[],
+  filters: DashboardFilterState
+): EmployeeMonitoringRecord[] {
+  return records.filter((r) => {
+    if (filters.fiscalYear !== 'all') {
+      if (!matchesFiscalYear(r.date, filters.fiscalYear)) return false;
+    }
+    if (!matchesDateCriteria(r.date, filters)) return false;
+    if (!matchesLocationCriteria(r.province, r.district, filters)) return false;
+    if (filters.officeOrShakha !== 'all') {
+      const norm = normalizeOfficeName(r.officeName || '')?.label || r.officeName;
+      if (norm !== filters.officeOrShakha && r.shakha !== filters.officeOrShakha) {
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
+export interface FiscalComparisonSummary {
+  currentFiscalLabel: string;
+  previousFiscalLabel: string;
+  currentTotal: number;
+  currentResolved: number;
+  currentPending: number;
+  currentProgress: number;
+  currentResolutionRate: number;
+  previousTotal: number;
+  previousResolved: number;
+  previousPending: number;
+  previousProgress: number;
+  previousResolutionRate: number;
+  totalDeltaPct: number | null;
+  resolvedDeltaPct: number | null;
+}
+
+export function computeFiscalComparison(
+  allComplaints: readonly Complaint[]
+): FiscalComparisonSummary {
+  const todayBs = getCurrentNepaliDate();
+  const [y, m] = todayBs.split('-').map(Number);
+  const currentFyStartYear = m >= 4 ? y : y - 1;
+  const previousFyStartYear = currentFyStartYear - 1;
+
+  const currentStart = `${currentFyStartYear}-04-01`;
+  const currentEnd = `${currentFyStartYear + 1}-03-${String(
+    DAYS_IN_BS_MONTH[currentFyStartYear + 1]?.[2] || 32
+  ).padStart(2, '0')}`;
+
+  const prevStart = `${previousFyStartYear}-04-01`;
+  const prevEnd = `${previousFyStartYear + 1}-03-${String(
+    DAYS_IN_BS_MONTH[previousFyStartYear + 1]?.[2] || 32
+  ).padStart(2, '0')}`;
+
+  const regDate = (c: Complaint) =>
+    normalizeDateToBSISO(c.date || c.dateNepali || c.entryDate || c.createdAt);
+
+  const currentItems = allComplaints.filter((c) => {
+    const d = regDate(c);
+    return Boolean(d && d >= currentStart && d <= currentEnd);
+  });
+  const prevItems = allComplaints.filter((c) => {
+    const d = regDate(c);
+    return Boolean(d && d >= prevStart && d <= prevEnd);
+  });
+
+  const summarize = (items: Complaint[]) => {
+    const total = items.length;
+    const resolved = items.filter((c) => c.status === 'resolved').length;
+    const progress = items.filter((c) => c.status === 'progress').length;
+    const pending = items.filter((c) => c.status === 'pending').length;
+    const rate = total > 0 ? Math.round((resolved / total) * 100) : 0;
+    return { total, resolved, progress, pending, rate };
+  };
+
+  const curr = summarize(currentItems);
+  const prev = summarize(prevItems);
+
+  const pctChange = (cVal: number, pVal: number): number | null => {
+    if (pVal === 0) return null;
+    return Math.round(((cVal - pVal) / pVal) * 100);
+  };
+
+  return {
+    currentFiscalLabel: `${currentFyStartYear}/${String(currentFyStartYear + 1).slice(-2)}`,
+    previousFiscalLabel: `${previousFyStartYear}/${String(previousFyStartYear + 1).slice(-2)}`,
+    currentTotal: curr.total,
+    currentResolved: curr.resolved,
+    currentPending: curr.pending,
+    currentProgress: curr.progress,
+    currentResolutionRate: curr.rate,
+    previousTotal: prev.total,
+    previousResolved: prev.resolved,
+    previousPending: prev.pending,
+    previousProgress: prev.progress,
+    previousResolutionRate: prev.rate,
+    totalDeltaPct: pctChange(curr.total, prev.total),
+    resolvedDeltaPct: pctChange(curr.resolved, prev.resolved),
+  };
+}
+
+export interface MonitoringOverviewSummary {
+  totalSurveys: number;
+  satisfactionRate: number | null;
+  satisfiedCount: number;
+  dissatisfiedCount: number;
+  totalCharters: number;
+  clearCharterCount: number;
+  charterClarityRate: number | null;
+  totalEmpMonitoring: number;
+  totalEmpViolations: number;
+  uniqueMonitoredOffices: number;
+  topMonitoredOffices: Array<{
+    officeKey: string;
+    office: string;
+    displayName: string;
+    total: number;
+    charters: number;
+    empMonitoring: number;
+    surveys: number;
+  }>;
+  empMonthlyTrend: Array<{
+    monthNumber: number;
+    label: string;
+    inspections: number;
+    violations: number;
+  }>;
+}
+
+export function computeMonitoringOverview(
+  surveys: readonly SurveyRecord[],
+  charters: readonly CitizenCharterMonitoringRecord[],
+  empMonitoring: readonly EmployeeMonitoringRecord[]
+): MonitoringOverviewSummary {
+  const surveyReport = prepareSurveyDashboardReport(surveys);
+  const charterReport = prepareCitizenCharterDashboardReport(charters);
+  const empReport = prepareEmployeeMonitoringDashboardReport(empMonitoring);
+
+  const officeMap = new Map<
+    string,
+    {
+      officeKey: string;
+      office: string;
+      displayName: string;
+      charters: number;
+      empMonitoring: number;
+      surveys: number;
+    }
+  >();
+  const addOffice = (
+    rawName: string | undefined,
+    kind: 'charters' | 'empMonitoring' | 'surveys'
+  ) => {
+    const norm = normalizeOfficeName(rawName || '');
+    if (!norm) return;
+    const existing = officeMap.get(norm.key) || {
+      officeKey: norm.key,
+      office: norm.label,
+      displayName: norm.label,
+      charters: 0,
+      empMonitoring: 0,
+      surveys: 0,
+    };
+    existing[kind] += 1;
+    officeMap.set(norm.key, existing);
+  };
+
+  charters.forEach((c) => addOffice(c.m_office, 'charters'));
+  empMonitoring.forEach((e) => addOffice(e.officeName, 'empMonitoring'));
+  surveys.forEach((s) => addOffice(s.mukhya_karyalay, 'surveys'));
+
+  const topMonitoredOffices = Array.from(officeMap.values())
+    .map((item) => ({
+      ...item,
+      total: item.charters + item.empMonitoring + item.surveys,
+    }))
+    .sort((a, b) => b.total - a.total || a.office.localeCompare(b.office))
+    .slice(0, 8);
+
+  const empMonthlyTrend = FISCAL_MONTH_ORDER.map((m) => ({
+    monthNumber: m,
+    label: NEPALI_MONTHS[m - 1],
+    inspections: 0,
+    violations: 0,
+  }));
+
+  empMonitoring.forEach((r) => {
+    const iso = normalizeDateToBSISO(r.date);
+    if (!iso) return;
+    const parts = iso.split('-').map(Number);
+    if (parts.length !== 3 || Number.isNaN(parts[1])) return;
+    const idx = FISCAL_MONTH_ORDER.indexOf(parts[1] as (typeof FISCAL_MONTH_ORDER)[number]);
+    if (idx >= 0) {
+      empMonthlyTrend[idx].inspections += 1;
+      empMonthlyTrend[idx].violations +=
+        Number(r.uniformViolationCount || 0) +
+        Number(r.timeViolationCount || 0) +
+        Number(r.previousAbsenceViolationCount || 0) +
+        Number(r.notFoundViolationCount || 0);
+    }
+  });
+
+  const satisfiedCount = surveyReport.summary.satisfaction.positive;
+  const dissatisfiedCount = Math.max(
+    0,
+    surveyReport.summary.satisfaction.answered - satisfiedCount
+  );
+
+  return {
+    totalSurveys: surveyReport.summary.total,
+    satisfactionRate:
+      surveyReport.summary.satisfaction.rate !== null
+        ? Math.round(surveyReport.summary.satisfaction.rate)
+        : null,
+    satisfiedCount,
+    dissatisfiedCount,
+    totalCharters: charterReport.summary.total,
+    clearCharterCount: charterReport.summary.clearCharterCount,
+    charterClarityRate:
+      charterReport.summary.total > 0
+        ? Math.round(charterReport.summary.clearPercent)
+        : null,
+    totalEmpMonitoring: empReport.total,
+    totalEmpViolations: empReport.totalViolations,
+    uniqueMonitoredOffices: officeMap.size,
+    topMonitoredOffices,
+    empMonthlyTrend,
+  };
+}

@@ -7,6 +7,7 @@ import {
   ClipboardList,
   Cloud,
   Clock3,
+  FileCheck2,
   FilePlus2,
   FileSpreadsheet,
   FlaskConical,
@@ -32,8 +33,14 @@ import {
   X,
 } from 'lucide-react';
 import { canAccessTechnicalModules, isAdminPlanningUser } from '../data/nepalData';
-import type { FiscalYearFilter, NavTabId, NotificationItem, User } from '../types/nvc';
-import { latinToDevanagari } from '../utils/nepaliCalendar';
+import type { Complaint, FiscalYearFilter, NavTabId, User } from '../types/nvc';
+import {
+  devanagariToLatin,
+  formatBSDateDisplay,
+  getCurrentNepaliDate,
+  latinToDevanagari,
+} from '../utils/nepaliCalendar';
+import type { SmartNotification, SmartNotificationCategory } from '../utils/notificationCenter';
 
 interface NavGroup {
   label: string;
@@ -58,7 +65,16 @@ interface DashboardLayoutProps {
   onTestSheets: () => void;
   refreshing: boolean;
   onLogout: () => void;
-  notifications: NotificationItem[];
+  notifications: SmartNotification[];
+  complaints?: Complaint[];
+  onNavigateWithFilter?: (
+    tab: NavTabId,
+    presetFilter?: {
+      status?: string;
+      ageFilter?: '' | 'overdue_180' | 'critical_365';
+    }
+  ) => void;
+  onQuickViewComplaint?: (complaint: Complaint) => void;
   counts: {
     complaints: number;
     helloSarkar: number;
@@ -81,6 +97,8 @@ const TAB_TITLES: Record<NavTabId, string> = {
   technical_examiners: 'प्राविधिक परीक्षक सूची',
   employee_monitoring: 'समय/पोशाक अनुगमन',
   citizen_charter: 'नागरिक बडापत्र अनुगमन',
+  followup_tracking: 'Follow-up तथा कार्य अनुगमन',
+  instruction_followup: 'निर्देशन Follow-up',
   service_survey: 'सेवाग्राही सर्वेक्षण',
   investigations: 'छानविन तथा अन्वेषण',
   sample_testing: 'प्रयोगशाला नमूना परीक्षण',
@@ -108,12 +126,19 @@ export function DashboardLayout({
   refreshing,
   onLogout,
   notifications,
+  complaints = [],
+  onNavigateWithFilter,
+  onQuickViewComplaint,
   counts,
   children,
 }: DashboardLayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [notifCategory, setNotifCategory] = useState<SmartNotificationCategory>('all');
+  const [globalQuery, setGlobalQuery] = useState('');
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const todayBsDisplay = formatBSDateDisplay(getCurrentNepaliDate());
   const notificationSeenStorageKey = `nvc_seen_notifications_${user.username}`;
   const [seenNotificationIds, setSeenNotificationIds] = useState<string[]>(() => {
     try {
@@ -165,6 +190,8 @@ export function DashboardLayout({
           : []),
         { id: 'employee_monitoring', label: 'समय/पोशाक अनुगमन', icon: Clock3 },
         { id: 'citizen_charter', label: 'नागरिक बडापत्र अनुगमन', icon: ClipboardCheck },
+        { id: 'followup_tracking', label: 'Follow-up अनुगमन', icon: ListChecks },
+        { id: 'instruction_followup', label: 'निर्देशन Follow-up', icon: FileCheck2 },
         { id: 'service_survey', label: 'सेवाग्राही सर्वेक्षण', icon: ClipboardList },
         { id: 'investigations', label: 'छानविन / अन्वेषण', icon: Search },
       ],
@@ -407,10 +434,96 @@ export function DashboardLayout({
               <h1 className="truncate font-semibold">
                 {TAB_TITLES[activeTab]}
               </h1>
+              <span className="app-topbar-control ml-2 hidden rounded-md border px-2 py-0.5 text-[11px] tabular-nums xl:inline-block">
+                {todayBsDisplay}
+              </span>
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {/* Global Search */}
+            <div className="relative hidden md:block">
+              <div className="app-topbar-control flex w-48 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 lg:w-60">
+                <Search className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                <input
+                  value={globalQuery}
+                  onChange={(e) => {
+                    setGlobalQuery(e.target.value);
+                    setGlobalSearchOpen(true);
+                  }}
+                  onFocus={() => setGlobalSearchOpen(true)}
+                  onBlur={() => setTimeout(() => setGlobalSearchOpen(false), 180)}
+                  placeholder="दर्ता नं / उजुरी खोज्नुहोस्..."
+                  aria-label="ग्लोबल खोज"
+                  className="min-w-0 flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/70"
+                />
+                {globalQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setGlobalQuery('')}
+                    className="text-[10px] text-white/80 hover:text-white"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+              {globalSearchOpen && globalQuery.trim().length >= 2 && (
+                <div className="absolute right-0 top-full z-40 mt-2 w-80 rounded-xl border border-slate-200 bg-white p-2 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+                  {(() => {
+                    const q = devanagariToLatin(globalQuery).trim().toLowerCase();
+                    const hits = complaints
+                      .filter((c) => {
+                        const hay = devanagariToLatin(
+                          `${c.id} ${c.complainant} ${c.accused} ${c.description} ${c.shakha} ${c.district || ''}`
+                        ).toLowerCase();
+                        return hay.includes(q);
+                      })
+                      .slice(0, 6);
+                    if (hits.length === 0) {
+                      return (
+                        <p className="py-3 text-center text-xs text-slate-500">
+                          कुनै उजुरी फेला परेन।
+                        </p>
+                      );
+                    }
+                    return (
+                      <div className="space-y-1">
+                        {hits.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onMouseDown={() => {
+                              setGlobalSearchOpen(false);
+                              if (onQuickViewComplaint) {
+                                onQuickViewComplaint(c);
+                              } else {
+                                onSelectTab('complaints');
+                              }
+                            }}
+                            className="block w-full rounded-lg p-2 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono font-semibold text-blue-700 dark:text-blue-400">
+                                {c.id}
+                              </span>
+                              <span className="text-[10px] text-slate-400 tabular-nums">
+                                {formatBSDateDisplay(c.date)}
+                              </span>
+                            </div>
+                            <p className="truncate font-medium">
+                              {c.complainant || '-'} · {c.accused || '-'}
+                            </p>
+                            <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                              {c.description}
+                            </p>
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+            </div>
             <button
               type="button"
               onClick={onTestSheets}
@@ -476,9 +589,11 @@ export function DashboardLayout({
               </button>
 
               {notifOpen && (
-                <div className="app-topbar-dropdown absolute right-0 top-full z-40 mt-2 w-80 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                <div className="app-topbar-dropdown absolute right-0 top-full z-40 mt-2 w-96 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-3 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2 dark:border-slate-800">
-                    <span className="text-xs font-semibold">सूचना सन्देशहरू</span>
+                    <span className="text-xs font-semibold">
+                      केन्द्रिकृत सूचना केन्द्र ({latinToDevanagari(notifications.length)})
+                    </span>
                     <button
                       type="button"
                       onClick={() => setNotifOpen(false)}
@@ -487,22 +602,84 @@ export function DashboardLayout({
                       बन्द
                     </button>
                   </div>
-                  <div className="mt-2 max-h-64 space-y-2 overflow-y-auto">
-                    {notifications.length === 0 ? (
-                      <p className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">नयाँ सूचना छैन।</p>
-                    ) : (
-                      notifications.map((n) => (
-                        <div
-                          key={n.id}
-                          className="rounded-lg bg-slate-50 p-2.5 text-xs dark:bg-slate-950"
-                        >
-                          <p className="font-semibold text-slate-800 dark:text-slate-200">
-                            {n.title}
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {(
+                      [
+                        { id: 'all', label: 'सबै' },
+                        { id: 'deadline', label: 'समयसीमा' },
+                        { id: 'complaint', label: 'उजुरी' },
+                        { id: 'followup', label: 'Follow-up' },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setNotifCategory(tab.id)}
+                        className={`rounded-md px-2 py-1 text-[10px] font-medium transition ${
+                          notifCategory === tab.id
+                            ? 'bg-blue-700 text-white'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-2 max-h-72 space-y-2 overflow-y-auto">
+                    {(() => {
+                      const visibleNotifs = notifications.filter(
+                        (n) => notifCategory === 'all' || n.category === notifCategory
+                      );
+                      if (visibleNotifs.length === 0) {
+                        return (
+                          <p className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                            यस वर्गमा नयाँ सूचना छैन।
                           </p>
-                          <p className="mt-0.5 text-slate-600 dark:text-slate-400">{n.message}</p>
-                        </div>
-                      ))
-                    )}
+                        );
+                      }
+                      return visibleNotifs.map((n) => {
+                        const badgeClass =
+                          n.severity === 'critical'
+                            ? 'border-l-4 border-l-rose-600 bg-rose-50/70 dark:bg-rose-950/30'
+                            : n.severity === 'warning'
+                              ? 'border-l-4 border-l-amber-500 bg-amber-50/70 dark:bg-amber-950/30'
+                              : 'bg-slate-50 dark:bg-slate-950';
+                        return (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={() => {
+                              setNotifOpen(false);
+                              if (n.targetTab) {
+                                if (onNavigateWithFilter) {
+                                  onNavigateWithFilter(n.targetTab, n.targetFilter);
+                                } else {
+                                  onSelectTab(n.targetTab);
+                                }
+                              }
+                            }}
+                            className={`block w-full rounded-lg p-2.5 text-left text-xs transition hover:opacity-90 ${badgeClass}`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="font-semibold text-slate-800 dark:text-slate-200">
+                                {n.title}
+                              </p>
+                              {n.time && (
+                                <span className="shrink-0 text-[10px] text-slate-400 tabular-nums">
+                                  {formatBSDateDisplay(n.time) || n.time}
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-slate-600 dark:text-slate-400">{n.message}</p>
+                            {n.targetTab && (
+                              <span className="mt-1 inline-block text-[10px] font-semibold text-blue-700 dark:text-blue-400">
+                                विवरणमा जानुहोस् →
+                              </span>
+                            )}
+                          </button>
+                        );
+                      });
+                    })()}
                   </div>
                 </div>
               )}

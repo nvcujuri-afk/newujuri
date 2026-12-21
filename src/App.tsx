@@ -38,6 +38,19 @@ import type {
   User,
   UserRole,
 } from './types/nvc';
+import {
+  applyAssignmentHistoryToComplaints,
+  assignmentStatusLabelNepali,
+  groupAssignmentHistoryByComplaint,
+  isComplaintAssignedToOfficer,
+  resolveComplaintAssignment,
+} from './utils/complaintAssignment';
+import {
+  deriveFollowUpItemsFromMonitoring,
+  loadPersistedFollowUpState,
+  mergeFollowUpItems,
+} from './utils/followUpTracking';
+import { buildSmartNotifications } from './utils/notificationCenter';
 import { statusLabelNepali } from './utils/exportUtils';
 import { filterByFiscalYear, formatBSDateDisplay, getCurrentNepaliDate } from './utils/nepaliCalendar';
 import { AiAssistantWidget } from './components/AiAssistantWidget';
@@ -96,6 +109,14 @@ const AuditLogsView = lazy(() =>
 );
 const OfficerWorkloadView = lazy(() =>
   import('./components/OfficerWorkloadView').then((m) => ({ default: m.OfficerWorkloadView }))
+);
+const FollowUpTrackingView = lazy(() =>
+  import('./components/FollowUpTrackingView').then((m) => ({ default: m.FollowUpTrackingView }))
+);
+const InstructionFollowUpView = lazy(() =>
+  import('./components/InstructionFollowUpView').then((m) => ({
+    default: m.InstructionFollowUpView,
+  }))
 );
 
 function mapSheetList<T>(
@@ -466,10 +487,31 @@ export default function App() {
     }
   };
 
+  // Synchronize current assignment from ComplaintAssignmentHistory onto complaints
+  const allOfficers = useMemo(
+    () => [...usersList, ...assignmentOfficers],
+    [usersList, assignmentOfficers]
+  );
+
+  const resolvedComplaints = useMemo(() => {
+    const synced = applyAssignmentHistoryToComplaints(
+      complaints,
+      complaintAssignmentHistory,
+      allOfficers
+    );
+    if (user?.role === 'officer') {
+      const grouped = groupAssignmentHistoryByComplaint(complaintAssignmentHistory);
+      return synced.filter((c) =>
+        isComplaintAssignedToOfficer(c, user, grouped.get(c.id) || [], allOfficers)
+      );
+    }
+    return synced;
+  }, [allOfficers, complaintAssignmentHistory, complaints, user]);
+
   // Fiscal-year filtered complaints
   const fiscalFilteredComplaints = useMemo(
-    () => filterByFiscalYear(complaints, fiscalYear),
-    [complaints, fiscalYear]
+    () => filterByFiscalYear(resolvedComplaints, fiscalYear),
+    [resolvedComplaints, fiscalYear]
   );
 
   const channelCounts = useMemo(() => {
@@ -597,6 +639,36 @@ export default function App() {
     }
     notify(res.message || 'उजुरी अद्यावधिक असफल भयो।', 'error');
     return false;
+  };
+
+  const handleUpdateInstructionFollowUp = async (
+    id: string,
+    patch: Pick<Complaint, 'correspondenceDate' | 'implementationReceivedDate' | 'remarks'>
+  ): Promise<boolean> => {
+    const existing = complaints.find((c) => c.id === id);
+    if (!existing) {
+      notify('सम्बन्धित उजुरी अभिलेख फेला परेन।', 'error');
+      return false;
+    }
+    const ok = await handleUpdateComplaint(id, {
+      correspondenceDate: patch.correspondenceDate,
+      implementationReceivedDate: patch.implementationReceivedDate,
+      remarks: patch.remarks,
+    });
+    if (!ok) return false;
+
+    try {
+      const refreshed = await getFromGoogleSheets('getComplaints');
+      if (refreshed.success && Array.isArray(refreshed.data)) {
+        const parsed = refreshed.data
+          .map((row) => formatComplaintFromSheet((row || {}) as Record<string, unknown>))
+          .filter((item): item is Complaint => Boolean(item));
+        setComplaints(parsed);
+      }
+    } catch {
+      // Local state is already updated with the saved patch.
+    }
+    return true;
   };
 
   const handleTransferComplaint = async (id: string, targetShakha: string): Promise<boolean> => {
@@ -1123,6 +1195,17 @@ export default function App() {
     setActiveTab(tab);
   };
 
+  const smartNotifications = useMemo(() => {
+    const derived = deriveFollowUpItemsFromMonitoring(charters, empMonitoring, projects);
+    const followUps = mergeFollowUpItems(derived, loadPersistedFollowUpState());
+    return buildSmartNotifications({
+      serverNotifications: notifications,
+      complaints,
+      onlineComplaints,
+      followUpItems: followUps,
+    });
+  }, [charters, complaints, empMonitoring, notifications, onlineComplaints, projects]);
+
   if (!user) {
     return (
       <>
@@ -1156,7 +1239,10 @@ export default function App() {
         onTestSheets={() => void handleTestSheets()}
         refreshing={loading}
         onLogout={handleLogout}
-        notifications={notifications}
+        notifications={smartNotifications}
+        complaints={resolvedComplaints}
+        onNavigateWithFilter={(tab, preset) => handleNavigateTab(tab, preset)}
+        onQuickViewComplaint={(c) => setQuickViewComplaint(c)}
         counts={channelCounts}
       >
         <Suspense fallback={<TableSkeleton rows={6} cols={5} />}>
@@ -1164,9 +1250,12 @@ export default function App() {
             <DashboardOverview
               user={user}
               complaints={fiscalFilteredComplaints}
-              allComplaints={complaints}
+              allComplaints={resolvedComplaints}
               fiscalYear={fiscalYear}
+              onChangeFiscalYear={setFiscalYear}
               employeeMonitoring={empMonitoring}
+              charters={charters}
+              surveys={surveys}
               projects={projects}
               examiners={examiners}
               investigations={investigations}
@@ -1180,7 +1269,7 @@ export default function App() {
             <OfficerWorkloadView
               user={user}
               loading={loading}
-              complaints={complaints}
+              complaints={resolvedComplaints}
               users={[...usersList, ...assignmentOfficers]}
               assignmentHistory={complaintAssignmentHistory}
               statusHistory={complaintStatusHistory}
@@ -1200,6 +1289,8 @@ export default function App() {
               user={user}
               complaints={fiscalFilteredComplaints}
               users={[...usersList, ...assignmentOfficers]}
+              assignmentHistory={complaintAssignmentHistory}
+              statusHistory={complaintStatusHistory}
               initialOfficerFilter={officerPreset}
               initialComplaintIds={complaintIdsPreset}
               initialStatusFilter={statusPreset}
@@ -1290,6 +1381,27 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'followup_tracking' && (
+            <FollowUpTrackingView
+              user={user}
+              charters={charters}
+              empMonitoring={empMonitoring}
+              projects={projects}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'instruction_followup' && (
+            <InstructionFollowUpView
+              user={user}
+              complaints={resolvedComplaints}
+              loading={loading}
+              onUpdateFollowUp={handleUpdateInstructionFollowUp}
+              onViewComplaint={(c) => setQuickViewComplaint(c)}
+              onNotify={notify}
+            />
+          )}
+
           {activeTab === 'service_survey' && (
             <SurveyMonitoringView
               surveys={surveys}
@@ -1331,6 +1443,11 @@ export default function App() {
           {activeTab === 'reports' && (
             <ReportsView
               complaints={fiscalFilteredComplaints}
+              allComplaints={complaints}
+              surveys={surveys}
+              charters={charters}
+              empMonitoring={empMonitoring}
+              projects={projects}
               user={user}
               activeUsers={usersList.filter((item) => item.status !== 'inactive').length}
             />
@@ -1431,6 +1548,61 @@ export default function App() {
                     .join(', ') || '-'}
                 </span>
               </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/40">
+              {(() => {
+                const resolved = resolveComplaintAssignment(
+                  quickViewComplaint,
+                  complaintAssignmentHistory.filter(
+                    (a) => String(a.complaintId || '').trim() === String(quickViewComplaint.id || '').trim()
+                  )
+                );
+                return (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-700 dark:text-slate-300">
+                        जिम्मेवारी (Assignment) विवरण
+                      </span>
+                      <span className="rounded bg-blue-100 px-2 py-0.5 text-[10px] font-medium text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
+                        {resolved.hasAssignment
+                          ? assignmentStatusLabelNepali(resolved.assignmentStatus)
+                          : 'जिम्मेवारी तोकिएको छैन'}
+                      </span>
+                    </div>
+                    {resolved.hasAssignment ? (
+                      <div className="grid gap-1.5 sm:grid-cols-2">
+                        <div>
+                          <span className="text-slate-500">अधिकृत:</span>{' '}
+                          <strong>{resolved.assignedTo || '-'}</strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">Assignment मिति:</span>{' '}
+                          <span className="tabular-nums">
+                            {resolved.assignedAt ? formatBSDateDisplay(resolved.assignedAt) : '-'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">महाशाखा:</span>{' '}
+                          <span>{resolved.mahashakha || '-'}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">शाखा:</span>{' '}
+                          <span>{resolved.shakha || '-'}</span>
+                        </div>
+                        {resolved.previousAssignedTo && (
+                          <div className="sm:col-span-2 text-[11px] text-slate-500">
+                            अघिल्लो जिम्मेवारी: <span>{resolved.previousAssignedTo}</span>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-500">
+                        यस उजुरीमा हालसम्म जिम्मेवारी तोकिएको छैन।
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
             <div>
               <p className="mb-1 font-semibold text-slate-700 dark:text-slate-300">उजुरीको विवरण</p>

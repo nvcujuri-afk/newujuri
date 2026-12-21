@@ -1317,10 +1317,23 @@ function recordMatchesUser(row, user) {
     return false;
   }
   if (user.role === 'officer') {
-    return assignedTo === user.username.toLowerCase() ||
-      previousAssignedTo === user.username.toLowerCase() ||
-    createdBy === user.username.toLowerCase() ||
-    monitorMatchesUser;
+    const officerTokens = [user.username, user.name, user.employeeId]
+      .map(value => String(value || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase())
+      .filter(Boolean);
+    const assignedNorm = String(assignedTo || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+    const assignedParts = assignedNorm.split(/[\/|()]+/).map(p => p.trim()).filter(Boolean);
+    const matchesAssigned = assignedNorm && (
+      officerTokens.indexOf(assignedNorm) !== -1 ||
+      assignedParts.some(part => officerTokens.indexOf(part) !== -1)
+    );
+    const isHistoryEntry = Boolean(getRecordValue(row, ['historyId']));
+    const matchesPrevious = isHistoryEntry && previousAssignedTo && officerTokens.indexOf(previousAssignedTo) !== -1;
+    return Boolean(
+      matchesAssigned ||
+      matchesPrevious ||
+      (!assignedNorm && createdBy === String(user.username || '').trim().toLowerCase()) ||
+      monitorMatchesUser
+    );
   }
   return false;
 }

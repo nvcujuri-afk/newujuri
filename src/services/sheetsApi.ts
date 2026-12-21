@@ -33,7 +33,7 @@ import {
 export const SHEETS_CONFIG = {
   WEB_APP_URL:
     (import.meta.env?.VITE_GOOGLE_SHEETS_URL as string | undefined)?.trim() ||
-    'https://script.google.com/macros/s/AKfycbyLxt2-VvXywVEZn1IPhwYEF1Noek0FtxtYPs7jFhV04v1syZzfkERwvtFieZyJe784Kw/exec',
+    'https://script.google.com/macros/s/AKfycbwhTvlnGTDa2YzZjDw6U7z1KJyIZ3BvmY7j-7LCZmDqw_lSGDyhTFGFRzKG3_Fu1fCWRg/exec',
   API_KEY: 'nvc2026secretkey',
   TIMEOUT: 45000,
 };

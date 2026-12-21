@@ -391,6 +391,41 @@ export interface AiAnalysisResult {
   source?: 'gemini' | 'fallback';
 }
 
+export type FollowUpStatus = 'pending' | 'progress' | 'resolved';
+export type FollowUpSourceType =
+  | 'citizen_charter'
+  | 'employee_monitoring'
+  | 'technical_project'
+  | 'manual';
+
+export interface FollowUpHistoryEntry {
+  id: string;
+  timestamp: string;
+  changedBy: string;
+  previousStatus?: FollowUpStatus;
+  newStatus: FollowUpStatus;
+  note: string;
+}
+
+export interface FollowUpActionItem {
+  id: string;
+  sourceType: FollowUpSourceType;
+  sourceRecordId: string;
+  monitoringDate: string;
+  officeName: string;
+  district?: string;
+  province?: string;
+  problemSummary: string;
+  directive: string;
+  actionRequired: string;
+  responsibleOfficer: string;
+  dueDate: string;
+  status: FollowUpStatus;
+  history: FollowUpHistoryEntry[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export type NavTabId =
   | 'dashboard'
   | 'officer_workload'
@@ -403,6 +438,8 @@ export type NavTabId =
   | 'technical_examiners'
   | 'employee_monitoring'
   | 'citizen_charter'
+  | 'followup_tracking'
+  | 'instruction_followup'
   | 'service_survey'
   | 'investigations'
   | 'sample_testing'

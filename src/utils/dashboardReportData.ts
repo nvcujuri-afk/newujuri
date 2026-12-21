@@ -66,9 +66,101 @@ function percentage(part: number, total: number): number | null {
   return total > 0 ? (part / total) * 100 : null;
 }
 
-function normalizeOfficeName(value: string): { key: string; label: string } | null {
-  const label = normalizeSurveyValue(value);
-  return label ? { key: label.toLocaleLowerCase(), label } : null;
+function cleanOfficeSeparator(raw: string): string {
+  return raw
+    .normalize('NFC')
+    .replace(/^[\s,–—\-/|():]+|[\s,–—\-/|():]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizeOfficeLocation(location?: string | null): string {
+  const cleaned = cleanOfficeSeparator(String(location || ''));
+  if (!cleaned) return '';
+  return normalizeDistrictName(cleaned) || cleaned;
+}
+
+export function normalizeOfficeName(
+  value: string | null | undefined
+): { key: string; label: string; displayName: string } | null {
+  const cleaned = normalizeSurveyValue(String(value || ''));
+  if (!cleaned) return null;
+
+  // Rule 1: Malpot / Bhumi Prashasan Karyalaya -> "भूमि प्रशासन/मालपोत कार्यालय"
+  const landOfficeMatch = cleaned.match(
+    /^(?:भूमि\s*प्रशासन\s*\/\s*मालपोत|मालपोत|भूमि\s*प्रशासन)\s+कार्यालय(?:\s*[,–—\-/|:(]\s*|\s+(?:शाखा|इकाइ|अन्तर्गत)\s*|\s+)?.*$/i
+  );
+  let label = cleaned;
+
+  if (landOfficeMatch) {
+    label = 'भूमि प्रशासन/मालपोत कार्यालय';
+  } else {
+    // Rule 2: Any other "... कार्यालय ..." with at least one prefix word before "कार्यालय"
+    const generalOfficeMatch = cleaned.match(
+      /^(.+?\s+कार्यालय)(?:\s*[,–—\-/|:(]\s*|\s+).*$/i
+    );
+    if (generalOfficeMatch) {
+      label = cleanOfficeSeparator(generalOfficeMatch[1]);
+    } else {
+      // Fallback: comma/dash/bracket-separated location suffix (e.g. "जिल्ला अदालत, मोरङ" or "जिल्ला अदालत (मोरङ)")
+      const sepMatch = cleaned.match(/^(.+?)\s*(?:[,–—\-]|\([^)]*\))\s*.*$/);
+      if (sepMatch && sepMatch[1].trim()) {
+        label = cleanOfficeSeparator(sepMatch[1]);
+      }
+    }
+  }
+
+  if (!label) return null;
+  const key = label.toLocaleLowerCase();
+  return { key, label, displayName: label };
+}
+
+export function getOfficeGroupingKey(
+  officeName: string | null | undefined
+): string | null {
+  return normalizeOfficeName(officeName)?.key ?? null;
+}
+
+export function aggregateOfficeRecords<T>(
+  records: readonly T[],
+  getOffice: (record: T) => string | null | undefined,
+  getCount: (record: T) => number = () => 1
+): Array<{
+  officeKey: string;
+  office: string;
+  displayName: string;
+  count: number;
+  records: T[];
+}> {
+  const groups = new Map<
+    string,
+    {
+      officeKey: string;
+      office: string;
+      displayName: string;
+      count: number;
+      records: T[];
+    }
+  >();
+
+  records.forEach((record) => {
+    const norm = normalizeOfficeName(getOffice(record));
+    if (!norm) return;
+    const existing = groups.get(norm.key) || {
+      officeKey: norm.key,
+      office: norm.label,
+      displayName: norm.label,
+      count: 0,
+      records: [],
+    };
+    existing.count += getCount(record);
+    existing.records.push(record);
+    groups.set(norm.key, existing);
+  });
+
+  return Array.from(groups.values()).sort(
+    (a, b) => b.count - a.count || a.officeKey.localeCompare(b.officeKey)
+  );
 }
 
 function deduplicateSurveyRecords(records: readonly SurveyRecord[]): {

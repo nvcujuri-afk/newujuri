@@ -1,26 +1,36 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
   Building2,
   CalendarDays,
   CheckCircle2,
+  ClipboardCheck,
+  ClipboardList,
   Clock,
+  Clock3,
   Eye,
   FileText,
+  Filter,
   HardHat,
   History,
   MapPin,
+  RotateCcw,
   Search,
+  Smile,
   TrendingUp,
   UserCog,
 } from 'lucide-react';
 import type {
+  CitizenCharterMonitoringRecord,
   Complaint,
   EmployeeMonitoringRecord,
   FiscalYearFilter,
   Investigation,
   NavTabId,
   Project,
+  SurveyRecord,
   TechnicalExaminer,
   User,
 } from '../types/nvc';
@@ -36,7 +46,8 @@ import {
   latinToDevanagari,
   normalizeDateToBSISO,
 } from '../utils/nepaliCalendar';
-import { canAccessTechnicalModules, normalizeDistrictName } from '../data/nepalData';
+import { canAccessTechnicalModules, getCanonicalProvinceName, normalizeDistrictName } from '../data/nepalData';
+import { normalizeOfficeName } from '../utils/dashboardReportData';
 import { classifyComplaintCategory } from '../utils/complaintCategory';
 import {
   calculateResolvedComplaintCount,
@@ -44,14 +55,29 @@ import {
   getDashboardComplaintStatus,
   hasValidComplaintRegistrationDate,
 } from '../utils/dashboardComplaintStats';
-import { EmptyState, StatusLabel, TableSkeleton } from './ui/Primitives';
+import {
+  QUARTER_OPTIONS,
+  computeFiscalComparison,
+  computeMonitoringOverview,
+  createDefaultDashboardFilters,
+  filterDashboardCharters,
+  filterDashboardComplaints,
+  filterDashboardEmployeeMonitoring,
+  filterDashboardSurveys,
+  type DashboardFilterState,
+  type QuarterFilter,
+} from '../utils/executiveDashboard';
+import { EmptyState, Modal, StatusLabel, TableSkeleton } from './ui/Primitives';
 
 interface DashboardOverviewProps {
   user: User;
   complaints: Complaint[];
   allComplaints: Complaint[];
   fiscalYear: FiscalYearFilter;
+  onChangeFiscalYear?: (fy: FiscalYearFilter) => void;
   employeeMonitoring: EmployeeMonitoringRecord[];
+  charters?: CitizenCharterMonitoringRecord[];
+  surveys?: SurveyRecord[];
   projects: Project[];
   examiners: TechnicalExaminer[];
   investigations: Investigation[];
@@ -232,7 +258,10 @@ export function DashboardOverview({
   complaints,
   allComplaints,
   fiscalYear,
+  onChangeFiscalYear,
   employeeMonitoring,
+  charters = [],
+  surveys = [],
   projects,
   examiners,
   investigations,
@@ -241,7 +270,122 @@ export function DashboardOverview({
   onViewComplaint,
 }: DashboardOverviewProps) {
   const [hoveredMonthIdx, setHoveredMonthIdx] = useState<number | null>(null);
+  const [hoveredEmpMonthIdx, setHoveredEmpMonthIdx] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filters, setFilters] = useState<DashboardFilterState>(() =>
+    createDefaultDashboardFilters(fiscalYear)
+  );
+  const [drilldown, setDrilldown] = useState<{
+    title: string;
+    subtitle?: string;
+    items: Complaint[];
+    targetTab?: NavTabId;
+    preset?: Parameters<DashboardOverviewProps['onNavigateTab']>[1];
+  } | null>(null);
+
+  React.useEffect(() => {
+    setFilters((prev) => ({ ...prev, fiscalYear }));
+  }, [fiscalYear]);
+
+  const hasExtraFilters = Boolean(
+    filters.year !== 'all' ||
+      filters.quarter !== 'all' ||
+      filters.month !== 'all' ||
+      filters.dateFrom ||
+      filters.dateTo ||
+      filters.province !== 'all' ||
+      filters.district !== 'all' ||
+      filters.officeOrShakha !== 'all'
+  );
+
+  const activeFilterCount = [
+    filters.fiscalYear !== 'all',
+    filters.year !== 'all',
+    filters.quarter !== 'all',
+    filters.month !== 'all',
+    Boolean(filters.dateFrom || filters.dateTo),
+    filters.province !== 'all',
+    filters.district !== 'all',
+    filters.officeOrShakha !== 'all',
+  ].filter(Boolean).length;
+
+  const filterOptions = useMemo(() => {
+    const years = new Set<string>();
+    const provinces = new Set<string>();
+    const districts = new Set<string>();
+    const offices = new Set<string>();
+
+    const collectYear = (raw?: string) => {
+      const iso = normalizeDateToBSISO(raw);
+      if (iso) years.add(iso.slice(0, 4));
+    };
+    const collectLoc = (prov?: string, dist?: string) => {
+      const p = getCanonicalProvinceName(prov, dist);
+      if (p) provinces.add(p);
+      const d = normalizeDistrictName(dist);
+      if (d) districts.add(d);
+    };
+
+    allComplaints.forEach((c) => {
+      collectYear(c.date || c.dateNepali || c.entryDate || c.createdAt);
+      collectLoc(c.province, c.district);
+      if (c.shakha) offices.add(c.shakha);
+      if (c.ministry) offices.add(c.ministry);
+    });
+    surveys.forEach((s) => {
+      collectYear(s.survey_date || s.timestamp);
+      collectLoc(s.pradesh, s.jilla);
+      const off = normalizeOfficeName(s.mukhya_karyalay)?.label || s.mukhya_karyalay;
+      if (off) offices.add(off);
+    });
+    charters.forEach((c) => {
+      collectYear(c.m_date || c.timestamp);
+      collectLoc(c.m_pradesh, c.m_jilla);
+      const off = normalizeOfficeName(c.m_office)?.label || c.m_office;
+      if (off) offices.add(off);
+    });
+    employeeMonitoring.forEach((e) => {
+      collectYear(e.date);
+      collectLoc(e.province, e.district);
+      const off = normalizeOfficeName(e.officeName)?.label || e.officeName;
+      if (off) offices.add(off);
+    });
+
+    return {
+      years: Array.from(years).sort().reverse(),
+      provinces: Array.from(provinces).sort(),
+      districts: Array.from(districts).sort(),
+      offices: Array.from(offices).sort(),
+    };
+  }, [allComplaints, charters, employeeMonitoring, surveys]);
+
+  const filteredComplaints = useMemo(
+    () => filterDashboardComplaints(complaints, filters),
+    [complaints, filters]
+  );
+  const filteredSurveys = useMemo(
+    () => filterDashboardSurveys(surveys, filters),
+    [surveys, filters]
+  );
+  const filteredCharters = useMemo(
+    () => filterDashboardCharters(charters, filters),
+    [charters, filters]
+  );
+  const filteredEmpMonitoring = useMemo(
+    () => filterDashboardEmployeeMonitoring(employeeMonitoring, filters),
+    [employeeMonitoring, filters]
+  );
+
+  const fiscalComparison = useMemo(
+    () => computeFiscalComparison(allComplaints),
+    [allComplaints]
+  );
+
+  const monitoringOverview = useMemo(
+    () => computeMonitoringOverview(filteredSurveys, filteredCharters, filteredEmpMonitoring),
+    [filteredCharters, filteredEmpMonitoring, filteredSurveys]
+  );
   const todayBs = getCurrentNepaliDate();
   const [currentYear, currentMonth] = todayBs.split('-').map(Number);
   const currentFiscalYearStart = `${currentMonth >= 4 ? currentYear : currentYear - 1}-04-01`;
@@ -328,20 +472,20 @@ export function DashboardOverview({
   ]);
 
   const stats = useMemo(() => {
-    const total = complaints.length;
-    const pending = complaints.filter((c) => c.status === 'pending').length;
-    const progress = complaints.filter((c) => c.status === 'progress').length;
-    const resolved = complaints.filter((c) => c.status === 'resolved').length;
-    const overdue = complaints.filter(
+    const total = filteredComplaints.length;
+    const pending = filteredComplaints.filter((c) => c.status === 'pending').length;
+    const progress = filteredComplaints.filter((c) => c.status === 'progress').length;
+    const resolved = filteredComplaints.filter((c) => c.status === 'resolved').length;
+    const overdue = filteredComplaints.filter(
       (c) => c.status !== 'resolved' && getComplaintAgeDays(c) >= 180
     ).length;
-    const critical = complaints.filter(
+    const critical = filteredComplaints.filter(
       (c) => c.status !== 'resolved' && getComplaintAgeDays(c) >= 365
     ).length;
     const resolutionRate = total > 0 ? Math.round((resolved / total) * 100) : 0;
 
     return { total, pending, progress, resolved, overdue, critical, resolutionRate };
-  }, [complaints]);
+  }, [filteredComplaints]);
 
   const monthlyTrend = useMemo(() => {
     const buckets = FISCAL_MONTH_ORDER.map((m) => ({
@@ -350,7 +494,7 @@ export function DashboardOverview({
       total: 0,
       resolved: 0,
     }));
-    complaints.forEach((c) => {
+    filteredComplaints.forEach((c) => {
       const bs = normalizeDateToBSISO(c.date || c.dateNepali || c.entryDate || c.createdAt);
       const parts = bs.split('-').map(Number);
       if (parts.length !== 3 || Number.isNaN(parts[1])) return;
@@ -363,20 +507,20 @@ export function DashboardOverview({
     });
     const maxVal = Math.max(1, ...buckets.map((b) => b.total));
     return { buckets, maxVal };
-  }, [complaints]);
+  }, [filteredComplaints]);
 
   const categoryBreakdown = useMemo(() => {
     const map: Record<string, number> = {};
-    complaints.forEach((c) => {
+    filteredComplaints.forEach((c) => {
       const cat = classifyComplaintCategory(c.description);
       map[cat] = (map[cat] || 0) + 1;
     });
     return Object.entries(map).sort((a, b) => b[1] - a[1]);
-  }, [complaints]);
+  }, [filteredComplaints]);
 
   const topBranches = useMemo(() => {
     const map: Record<string, { total: number; resolved: number }> = {};
-    complaints.forEach((c) => {
+    filteredComplaints.forEach((c) => {
       const b = c.shakha || 'अन्य';
       if (!map[b]) map[b] = { total: 0, resolved: 0 };
       map[b].total += 1;
@@ -385,35 +529,35 @@ export function DashboardOverview({
     return Object.entries(map)
       .sort((a, b) => b[1].total - a[1].total)
       .slice(0, 6);
-  }, [complaints]);
+  }, [filteredComplaints]);
 
   const topHotspots = useMemo(() => {
     const map: Record<string, number> = {};
-    complaints.forEach((c) => {
+    filteredComplaints.forEach((c) => {
       const district = normalizeDistrictName(c.district);
       if (district) map[district] = (map[district] || 0) + 1;
     });
     return Object.entries(map)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5);
-  }, [complaints]);
+  }, [filteredComplaints]);
 
   const topMinistries = useMemo(() => {
     const map: Record<string, number> = {};
-    complaints.forEach((c) => {
+    filteredComplaints.forEach((c) => {
       if (c.ministry) map[c.ministry] = (map[c.ministry] || 0) + 1;
     });
     return Object.entries(map)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5);
-  }, [complaints]);
+  }, [filteredComplaints]);
 
   const filteredDashboardComplaints = useMemo(() => {
     const normalizedQuery = devanagariToLatin(searchQuery).trim().toLowerCase();
-    if (!normalizedQuery) return complaints.slice(0, 6);
+    if (!normalizedQuery) return filteredComplaints.slice(0, 6);
 
     const normalizedQueryDate = normalizeDateToBSISO(normalizedQuery);
-    return complaints.filter((complaint) => {
+    return filteredComplaints.filter((complaint) => {
       const searchableFields = Object.values(complaint)
         .filter((value): value is string | boolean => typeof value === 'string' || typeof value === 'boolean')
         .map((value) => String(value));
@@ -434,7 +578,7 @@ export function DashboardOverview({
         Boolean(normalizedQueryDate && dateValues.includes(normalizedQueryDate))
       );
     });
-  }, [complaints, searchQuery]);
+  }, [filteredComplaints, searchQuery]);
 
   const categoryChartEntries = categoryBreakdown.slice(0, 6);
   const hotspotChartEntries = topHotspots.slice(0, 6);
@@ -464,9 +608,14 @@ export function DashboardOverview({
     },
     {
       label: 'कुल उजुरीहरू',
-      value: fiscalYear === 'all' ? allComplaints.length : adminStats.totalComplaints,
-      hint:
-        fiscalYear === 'all'
+      value: hasExtraFilters
+        ? stats.total
+        : fiscalYear === 'all'
+          ? allComplaints.length
+          : adminStats.totalComplaints,
+      hint: hasExtraFilters
+        ? `फिल्टर अनुसार (फर्छ्यौट दर ${latinToDevanagari(stats.resolutionRate)}%)`
+        : fiscalYear === 'all'
           ? 'लोड भएका सबै उजुरी (दर्ता मिति नभएका सहित)'
           : 'गत जिम्मेवारी र यस आ.व.का उजुरी',
       icon: FileText,
@@ -520,7 +669,7 @@ export function DashboardOverview({
     },
     {
       label: 'चालु उजुरी',
-      value: adminStats.progress,
+      value: hasExtraFilters ? stats.progress : adminStats.progress,
       hint: 'छानविन तथा प्रक्रियामा',
       icon: TrendingUp,
       iconBackgroundClassName: 'bg-cyan-500',
@@ -528,7 +677,7 @@ export function DashboardOverview({
     },
     {
       label: 'फर्छ्यौट भएका उजुरी',
-      value: adminStats.resolved,
+      value: hasExtraFilters ? stats.resolved : adminStats.resolved,
       hint: 'निर्णय भई सम्पन्न',
       icon: CheckCircle2,
       iconBackgroundClassName: 'bg-emerald-600',
@@ -536,7 +685,7 @@ export function DashboardOverview({
     },
     {
       label: 'काम बाँकी उजुरी',
-      value: adminStats.pending,
+      value: hasExtraFilters ? stats.pending : adminStats.pending,
       hint: 'प्रारम्भिक कारबाही प्रतीक्षारत',
       icon: Clock,
       iconBackgroundClassName: 'bg-amber-500',
@@ -594,23 +743,203 @@ export function DashboardOverview({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <Search className="h-4 w-4 shrink-0 text-slate-400" />
-        <input
-          value={searchQuery}
-          onChange={(event) => setSearchQuery(event.target.value)}
-          className="min-w-0 flex-1 bg-transparent text-xs text-slate-800 outline-none placeholder:text-slate-400 dark:text-slate-200"
-          placeholder="मिति, दर्ता नं, विवरण, विपक्षी, शाखा वा अन्य उजुरी विवरण खोज्नुहोस्..."
-          aria-label="ड्यासबोर्ड उजुरी खोज्नुहोस्"
-        />
-        {searchQuery && (
+      {/* Search + Executive Filter Bar */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <Search className="h-4 w-4 shrink-0 text-slate-400" />
+            <input
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              className="min-w-0 flex-1 bg-transparent text-xs text-slate-800 outline-none placeholder:text-slate-400 dark:text-slate-200"
+              placeholder="मिति, दर्ता नं, विवरण, विपक्षी, शाखा वा अन्य उजुरी विवरण खोज्नुहोस्..."
+              aria-label="ड्यासबोर्ड उजुरी खोज्नुहोस्"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="text-[11px] font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400"
+              >
+                खाली गर्नुहोस्
+              </button>
+            )}
+          </div>
+
           <button
             type="button"
-            onClick={() => setSearchQuery('')}
-            className="text-[11px] font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400"
+            onClick={() => setFiltersOpen((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium shadow-sm transition ${
+              filtersOpen || activeFilterCount > 0
+                ? 'border-blue-600 bg-blue-50 text-blue-800 dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-200'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200'
+            }`}
           >
-            खाली गर्नुहोस्
+            <Filter className="h-3.5 w-3.5" />
+            <span>ड्यासबोर्ड फिल्टर</span>
+            {activeFilterCount > 0 && (
+              <span className="rounded-full bg-blue-700 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                {latinToDevanagari(activeFilterCount)}
+              </span>
+            )}
           </button>
+
+          {activeFilterCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                onChangeFiscalYear?.('all');
+                setFilters(createDefaultDashboardFilters('all'));
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
+              title="सबै फिल्टर रिसेट गर्नुहोस्"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">रिसेट</span>
+            </button>
+          )}
+        </div>
+
+        {filtersOpen && (
+          <div className="grid gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm sm:grid-cols-2 lg:grid-cols-4 dark:border-slate-800 dark:bg-slate-900">
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500">आर्थिक वर्ष</label>
+              <select
+                value={filters.fiscalYear}
+                onChange={(e) => {
+                  const fy = e.target.value as FiscalYearFilter;
+                  onChangeFiscalYear?.(fy);
+                  setFilters((prev) => ({ ...prev, fiscalYear: fy }));
+                }}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="all">सबै आ.व.</option>
+                <option value="2082_83">आ.व. २०८२/८३</option>
+                <option value="2083_84">आ.व. २०८३/८४</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500">वर्ष (BS)</label>
+              <select
+                value={filters.year}
+                onChange={(e) => setFilters((prev) => ({ ...prev, year: e.target.value }))}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="all">सबै वर्ष</option>
+                {filterOptions.years.map((y) => (
+                  <option key={y} value={y}>
+                    {latinToDevanagari(y)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500">त्रैमासिक</label>
+              <select
+                value={filters.quarter}
+                onChange={(e) =>
+                  setFilters((prev) => ({ ...prev, quarter: e.target.value as QuarterFilter }))
+                }
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              >
+                {QUARTER_OPTIONS.map((q) => (
+                  <option key={q.value} value={q.value}>
+                    {q.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500">महिना</label>
+              <select
+                value={filters.month}
+                onChange={(e) => setFilters((prev) => ({ ...prev, month: e.target.value }))}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="all">सबै महिना</option>
+                {FISCAL_MONTH_ORDER.map((m) => (
+                  <option key={m} value={String(m)}>
+                    {NEPALI_MONTHS[m - 1]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500">मितिदेखि (BS)</label>
+              <input
+                type="text"
+                value={filters.dateFrom}
+                onChange={(e) => setFilters((prev) => ({ ...prev, dateFrom: e.target.value }))}
+                placeholder="YYYY-MM-DD (जस्तै 2083-04-01)"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500">मितिसम्म (BS)</label>
+              <input
+                type="text"
+                value={filters.dateTo}
+                onChange={(e) => setFilters((prev) => ({ ...prev, dateTo: e.target.value }))}
+                placeholder="YYYY-MM-DD"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500">प्रदेश</label>
+              <select
+                value={filters.province}
+                onChange={(e) => setFilters((prev) => ({ ...prev, province: e.target.value }))}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="all">सबै प्रदेश</option>
+                {filterOptions.provinces.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500">जिल्ला / कार्यालय</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <select
+                  value={filters.district}
+                  onChange={(e) => setFilters((prev) => ({ ...prev, district: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  aria-label="जिल्ला"
+                >
+                  <option value="all">सबै जिल्ला</option>
+                  {filterOptions.districts.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={filters.officeOrShakha}
+                  onChange={(e) =>
+                    setFilters((prev) => ({ ...prev, officeOrShakha: e.target.value }))
+                  }
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  aria-label="कार्यालय वा शाखा"
+                >
+                  <option value="all">सबै कार्यालय/शाखा</option>
+                  {filterOptions.offices.map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
         )}
       </div>
 
@@ -707,6 +1036,67 @@ export function DashboardOverview({
       </section>
       )}
 
+      {/* Executive Monitoring & Survey KPI Summary Row */}
+      <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+        <StatCard
+          label="कुल सर्वेक्षण संख्या"
+          value={latinToDevanagari(monitoringOverview.totalSurveys)}
+          hint="सेवाग्राही सर्वेक्षण उत्तरदाता"
+          icon={ClipboardList}
+          iconClassName="text-white"
+          iconBackgroundClassName="bg-indigo-600"
+          onClick={() => onNavigateTab('service_survey')}
+        />
+        <StatCard
+          label="समग्र सेवाग्राही सन्तुष्टि"
+          value={
+            monitoringOverview.satisfactionRate !== null
+              ? `${latinToDevanagari(monitoringOverview.satisfactionRate)}%`
+              : 'उपलब्ध छैन'
+          }
+          hint={
+            monitoringOverview.totalSurveys > 0
+              ? `सन्तुष्ट: ${latinToDevanagari(monitoringOverview.satisfiedCount)} / असन्तुष्ट: ${latinToDevanagari(monitoringOverview.dissatisfiedCount)}`
+              : 'सर्वेक्षण डाटा उपलब्ध छैन'
+          }
+          icon={Smile}
+          iconClassName="text-white"
+          iconBackgroundClassName="bg-emerald-600"
+          onClick={() => onNavigateTab('service_survey')}
+        />
+        <StatCard
+          label="अनुगमन भएका कार्यालय"
+          value={latinToDevanagari(monitoringOverview.uniqueMonitoredOffices)}
+          hint="सर्वेक्षण, बडापत्र र समय/पोशाक"
+          icon={Building2}
+          iconClassName="text-white"
+          iconBackgroundClassName="bg-blue-700"
+          onClick={() => onNavigateTab('citizen_charter')}
+        />
+        <StatCard
+          label="नागरिक बडापत्र अनुगमन"
+          value={latinToDevanagari(monitoringOverview.totalCharters)}
+          hint={
+            monitoringOverview.charterClarityRate !== null
+              ? `स्पष्ट बडापत्र: ${latinToDevanagari(monitoringOverview.charterClarityRate)}%`
+              : 'अनुगमन विवरण उपलब्ध छैन'
+          }
+          icon={ClipboardCheck}
+          iconClassName="text-white"
+          iconBackgroundClassName="bg-teal-600"
+          onClick={() => onNavigateTab('citizen_charter')}
+        />
+        <StatCard
+          label="समय/पोशाक अनुगमन"
+          value={latinToDevanagari(monitoringOverview.totalEmpMonitoring)}
+          hint={`कैफियत संख्या: ${latinToDevanagari(monitoringOverview.totalEmpViolations)}`}
+          icon={Clock3}
+          iconClassName="text-white"
+          iconBackgroundClassName="bg-rose-600"
+          onClick={() => onNavigateTab('employee_monitoring')}
+        />
+      </section>
+
       {/* Overdue Alert Strip (only if real overdue cases exist) */}
       {stats.overdue > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs animate-pulse motion-reduce:animate-none dark:border-amber-900/60 dark:bg-amber-950/30">
@@ -745,7 +1135,17 @@ export function DashboardOverview({
           <div className="mt-4 grid items-center gap-5 sm:grid-cols-[220px_1fr]">
             <DonutChart
               entries={categoryChartEntries}
-              onSelect={(category) => onNavigateTab('complaints', { category })}
+              onSelect={(category) =>
+                setDrilldown({
+                  title: `उजुरी वर्ग: ${category}`,
+                  subtitle: 'फिल्टर गरिएको वर्गअनुसारका उजुरी विवरण',
+                  items: filteredComplaints.filter(
+                    (c) => classifyComplaintCategory(c.description) === category
+                  ),
+                  targetTab: 'complaints',
+                  preset: { category },
+                })
+              }
               centerLabel={latinToDevanagari(stats.total)}
               centerHint="कुल उजुरी"
               ariaLabel="उजुरी वर्गीकरण donut chart"
@@ -842,7 +1242,17 @@ export function DashboardOverview({
           <div className="mt-4 flex items-center gap-5">
             <DonutChart
               entries={hotspotChartEntries}
-              onSelect={(district) => onNavigateTab('complaints', { district })}
+              onSelect={(district) =>
+                setDrilldown({
+                  title: `जिल्ला: ${district}`,
+                  subtitle: 'यस जिल्लासँग सम्बन्धित उजुरीहरूको विवरण',
+                  items: filteredComplaints.filter(
+                    (c) => normalizeDistrictName(c.district) === district
+                  ),
+                  targetTab: 'complaints',
+                  preset: { district },
+                })
+              }
               ariaLabel="जिल्ला अनुसार उजुरी donut chart"
             />
             <div className="min-w-0 flex-1 space-y-2">
@@ -915,6 +1325,212 @@ export function DashboardOverview({
                   <span className="truncate">{ministry}</span>
                   <span className="font-semibold tabular-nums">{latinToDevanagari(count)}</span>
                 </button>
+              ))
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Comparative Analytics Section */}
+      <section className="grid gap-4 lg:grid-cols-12">
+        {/* Current FY vs Previous FY Comparison */}
+        <div className="rounded-lg border border-slate-200 bg-white p-4 lg:col-span-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                आर्थिक वर्ष तुलनात्मक विश्लेषण
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                आ.व. {latinToDevanagari(fiscalComparison.currentFiscalLabel)} Vs आ.व.{' '}
+                {latinToDevanagari(fiscalComparison.previousFiscalLabel)}
+              </p>
+            </div>
+            {fiscalComparison.totalDeltaPct !== null && (
+              <span
+                className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                  fiscalComparison.totalDeltaPct >= 0
+                    ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                    : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                }`}
+              >
+                {fiscalComparison.totalDeltaPct >= 0 ? (
+                  <ArrowUpRight className="h-3 w-3" />
+                ) : (
+                  <ArrowDownRight className="h-3 w-3" />
+                )}
+                {latinToDevanagari(Math.abs(fiscalComparison.totalDeltaPct))}% दर्ता
+              </span>
+            )}
+          </div>
+
+          <div className="mt-4 space-y-3 text-xs">
+            {[
+              {
+                label: 'कुल दर्ता उजुरी',
+                curr: fiscalComparison.currentTotal,
+                prev: fiscalComparison.previousTotal,
+                color: 'bg-blue-600',
+              },
+              {
+                label: 'फर्छ्यौट भएका उजुरी',
+                curr: fiscalComparison.currentResolved,
+                prev: fiscalComparison.previousResolved,
+                color: 'bg-emerald-600',
+              },
+              {
+                label: 'चालु तथा बाँकी उजुरी',
+                curr: fiscalComparison.currentProgress + fiscalComparison.currentPending,
+                prev: fiscalComparison.previousProgress + fiscalComparison.previousPending,
+                color: 'bg-amber-500',
+              },
+            ].map((row) => {
+              const maxVal = Math.max(1, row.curr, row.prev);
+              return (
+                <div key={row.label} className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      {row.label}
+                    </span>
+                    <span className="tabular-nums text-slate-500">
+                      चालु: <strong className="text-slate-900 dark:text-white">{latinToDevanagari(row.curr)}</strong> · अघिल्लो:{' '}
+                      <strong>{latinToDevanagari(row.prev)}</strong>
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                      <div
+                        className={`h-full rounded-full ${row.color}`}
+                        style={{ width: `${Math.round((row.curr / maxVal) * 100)}%` }}
+                      />
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                      <div
+                        className="h-full rounded-full bg-slate-400 dark:bg-slate-600"
+                        style={{ width: `${Math.round((row.prev / maxVal) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-[11px] dark:bg-slate-950/60">
+              <span className="text-slate-600 dark:text-slate-400">फर्छ्यौट दर तुलना</span>
+              <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
+                चालु: {latinToDevanagari(fiscalComparison.currentResolutionRate)}% · अघिल्लो:{' '}
+                {latinToDevanagari(fiscalComparison.previousResolutionRate)}%
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Time/Dress Monitoring Monthly Trend */}
+        <div className="rounded-lg border border-slate-200 bg-white p-4 lg:col-span-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                समय/पोशाक अनुगमन Trend
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                मासिक अनुगमन र कैफियत संख्या
+              </p>
+            </div>
+            <div className="flex gap-2.5 text-[10px] text-slate-500">
+              <span className="flex items-center gap-1">
+                <span className="h-2 w-2 bg-cyan-600" />
+                अनुगमन
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="h-2 w-2 bg-rose-500" />
+                कैफियत
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-4">
+            {(() => {
+              const maxEmp = Math.max(
+                1,
+                ...monitoringOverview.empMonthlyTrend.map((b) => Math.max(b.inspections, b.violations))
+              );
+              return (
+                <>
+                  <div className="grid h-36 grid-cols-12 items-end gap-1 border-b border-slate-200 pb-1 dark:border-slate-800">
+                    {monitoringOverview.empMonthlyTrend.map((bucket, idx) => {
+                      const inspPct = Math.round((bucket.inspections / maxEmp) * 100);
+                      const violPct = Math.round((bucket.violations / maxEmp) * 100);
+                      const hovered = hoveredEmpMonthIdx === idx;
+                      return (
+                        <button
+                          key={bucket.monthNumber}
+                          type="button"
+                          onClick={() => onNavigateTab('employee_monitoring')}
+                          onMouseEnter={() => setHoveredEmpMonthIdx(idx)}
+                          onMouseLeave={() => setHoveredEmpMonthIdx(null)}
+                          className="relative flex h-full cursor-pointer items-end justify-center gap-0.5"
+                          title={`${bucket.label}: ${latinToDevanagari(bucket.inspections)} अनुगमन`}
+                        >
+                          {hovered && (
+                            <div className="absolute -top-7 z-10 whitespace-nowrap rounded bg-slate-900 px-2 py-1 text-[10px] text-white">
+                              {bucket.label}: {latinToDevanagari(bucket.inspections)} / {latinToDevanagari(bucket.violations)}
+                            </div>
+                          )}
+                          <div
+                            style={{ height: `${Math.max(bucket.inspections > 0 ? 6 : 2, inspPct)}%` }}
+                            className="w-1.5 rounded-t-sm bg-cyan-600"
+                          />
+                          <div
+                            style={{ height: `${Math.max(bucket.violations > 0 ? 6 : 0, violPct)}%` }}
+                            className="w-1.5 rounded-t-sm bg-rose-500"
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-1 grid grid-cols-12 text-center text-[9px] text-slate-500">
+                    {monitoringOverview.empMonthlyTrend.map((b) => (
+                      <span key={b.monthNumber} className="truncate">
+                        {b.label}
+                      </span>
+                    ))}
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+
+        {/* Office-wise Monitoring Count */}
+        <div className="rounded-lg border border-slate-200 bg-white p-4 lg:col-span-3 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+              कार्यालयअनुसार अनुगमन
+            </h2>
+            <span className="text-[10px] text-slate-400">शीर्ष कार्यालय</span>
+          </div>
+          <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+            {monitoringOverview.topMonitoredOffices.length === 0 ? (
+              <p className="py-4 text-xs text-slate-500">अनुगमन डाटा उपलब्ध छैन।</p>
+            ) : (
+              monitoringOverview.topMonitoredOffices.slice(0, 6).map((item) => (
+                <div
+                  key={item.officeKey}
+                  className="flex items-center justify-between gap-2 py-2 text-[11px]"
+                >
+                  <div className="min-w-0">
+                    <p
+                      className="truncate font-medium text-slate-800 dark:text-slate-200"
+                      title={item.displayName}
+                    >
+                      {item.displayName}
+                    </p>
+                    <p className="text-[10px] text-slate-400 tabular-nums">
+                      बडापत्र {latinToDevanagari(item.charters)} · समय {latinToDevanagari(item.empMonitoring)} · सर्वेक्षण {latinToDevanagari(item.surveys)}
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 font-semibold tabular-nums text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                    {latinToDevanagari(item.total)}
+                  </span>
+                </div>
               ))
             )}
           </div>
@@ -995,6 +1611,86 @@ export function DashboardOverview({
           </div>
         )}
       </section>
+
+      {/* Interactive Chart Drill-down Modal */}
+      <Modal
+        open={Boolean(drilldown)}
+        onClose={() => setDrilldown(null)}
+        title={drilldown?.title || ''}
+        subtitle={
+          drilldown
+            ? `${drilldown.subtitle || ''} · जम्मा ${latinToDevanagari(drilldown.items.length)} उजुरी`
+            : undefined
+        }
+        footer={
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setDrilldown(null)}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700"
+            >
+              बन्द
+            </button>
+            {drilldown?.targetTab && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = drilldown.targetTab!;
+                  const preset = drilldown.preset;
+                  setDrilldown(null);
+                  onNavigateTab(target, preset);
+                }}
+                className="rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800"
+              >
+                उजुरी सूचीमा खोल्नुहोस्
+              </button>
+            )}
+          </div>
+        }
+      >
+        {drilldown && (
+          <div className="max-h-96 space-y-2 overflow-y-auto text-xs">
+            {drilldown.items.length === 0 ? (
+              <p className="py-6 text-center text-slate-500">सम्बन्धित उजुरी फेला परेन।</p>
+            ) : (
+              drilldown.items.slice(0, 25).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setDrilldown(null);
+                    onViewComplaint(item);
+                  }}
+                  className="flex w-full items-start justify-between gap-3 rounded-lg border border-slate-200 p-2.5 text-left transition hover:border-blue-400 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/60"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-semibold text-slate-900 dark:text-white">
+                        {item.id}
+                      </span>
+                      <span className="text-[10px] text-slate-400 tabular-nums">
+                        {formatBSDateDisplay(item.date)}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 truncate font-medium text-slate-700 dark:text-slate-200">
+                      {item.complainant || '-'} · {item.accused || '-'}
+                    </p>
+                    <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      {item.description || '-'}
+                    </p>
+                  </div>
+                  <StatusLabel status={item.status} />
+                </button>
+              ))
+            )}
+            {drilldown.items.length > 25 && (
+              <p className="pt-1 text-center text-[11px] text-slate-400">
+                पहिलो २५ उजुरी देखाइएको छ — सबै हेर्न &quot;उजुरी सूचीमा खोल्नुहोस्&quot; थिच्नुहोस्।
+              </p>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

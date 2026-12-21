@@ -1,20 +1,42 @@
 import React, { useMemo, useState } from 'react';
+import * as XLSX from 'xlsx';
 import {
   BarChart3,
   CalendarDays,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
+  ClipboardList,
+  Clock3,
   Download,
+  FileSpreadsheet,
   FileText,
+  Layers,
   Plus,
   Printer,
   TrendingUp,
   Users,
 } from 'lucide-react';
 import { MAHASHAKHA_STRUCTURE } from '../data/nepalData';
-import type { CalendarEvent, Complaint, User } from '../types/nvc';
+import type {
+  CalendarEvent,
+  CitizenCharterMonitoringRecord,
+  Complaint,
+  EmployeeMonitoringRecord,
+  Project,
+  SurveyRecord,
+  User,
+} from '../types/nvc';
 import { exportComplaintsToExcel, statusLabelNepali } from '../utils/exportUtils';
+import { computeFiscalComparison } from '../utils/executiveDashboard';
+import {
+  FOLLOWUP_SOURCE_LABELS,
+  FOLLOWUP_STATUS_LABELS,
+  deriveFollowUpItemsFromMonitoring,
+  loadPersistedFollowUpState,
+  mergeFollowUpItems,
+} from '../utils/followUpTracking';
 import {
   formatBSDateDisplay,
   getCurrentNepaliDate,
@@ -343,10 +365,20 @@ export function NepaliCalendarView({
  * ============================================================================ */
 export function ReportsView({
   complaints,
+  allComplaints = complaints,
+  surveys = [],
+  charters = [],
+  empMonitoring = [],
+  projects = [],
   user,
   activeUsers,
 }: {
   complaints: Complaint[];
+  allComplaints?: Complaint[];
+  surveys?: SurveyRecord[];
+  charters?: CitizenCharterMonitoringRecord[];
+  empMonitoring?: EmployeeMonitoringRecord[];
+  projects?: Project[];
   user: User;
   activeUsers: number;
 }) {
@@ -547,8 +579,242 @@ export function ReportsView({
     };
   }, [complaints, reportMonth, reportYear, user]);
 
+  const followUpItems = useMemo(() => {
+    const derived = deriveFollowUpItemsFromMonitoring(charters, empMonitoring, projects);
+    return mergeFollowUpItems(derived, loadPersistedFollowUpState());
+  }, [charters, empMonitoring, projects]);
+
+  const fiscalComparison = useMemo(
+    () => computeFiscalComparison(allComplaints),
+    [allComplaints]
+  );
+
+  const exportSheetRows = (rows: Record<string, unknown>[], sheetName: string, filename: string) => {
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+    XLSX.writeFile(wb, `${filename}_${todayBs}.xlsx`);
+  };
+
+  const handleExportSurveysExcel = () => {
+    exportSheetRows(
+      surveys.map((s, idx) => ({
+        'क्र.सं.': idx + 1,
+        'सर्वेक्षण मिति': formatBSDateDisplay(s.survey_date) || s.survey_date,
+        प्रदेश: s.pradesh || '-',
+        जिल्ला: s.jilla || '-',
+        कार्यालय: s.mukhya_karyalay || '-',
+        लिङ्ग: s.gender || '-',
+        'समग्र सन्तुष्टि': s.main_satisfaction || '-',
+        सुझाव: s.sujhaw || '-',
+      })),
+      'Service_Survey',
+      'NVC_Service_Survey_Report'
+    );
+  };
+
+  const handleExportChartersExcel = () => {
+    exportSheetRows(
+      charters.map((c, idx) => ({
+        'क्र.सं.': idx + 1,
+        'अनुगमन मिति': formatBSDateDisplay(c.m_date) || c.m_date,
+        प्रदेश: c.m_pradesh || '-',
+        जिल्ला: c.m_jilla || '-',
+        कार्यालय: c.m_office || '-',
+        'बडापत्र स्पष्टता': c.m_q1 || '-',
+        समस्या: c.m_problems || '-',
+        'सुधार निर्देशन': c.m_measures || '-',
+        निरीक्षक: c.monitor_name || '-',
+      })),
+      'Citizen_Charter',
+      'NVC_Citizen_Charter_Report'
+    );
+  };
+
+  const handleExportEmpMonitoringExcel = () => {
+    exportSheetRows(
+      empMonitoring.map((e, idx) => ({
+        'क्र.सं.': idx + 1,
+        मिति: formatBSDateDisplay(e.date) || e.date,
+        कार्यालय: e.officeName || '-',
+        जिल्ला: e.district || '-',
+        'पोशाक कैफियत': e.uniformViolationCount || 0,
+        'समय कैफियत': e.timeViolationCount || 0,
+        'अघिल्लो अनुपस्थिति': e.previousAbsenceViolationCount || 0,
+        'भेटिएन': e.notFoundViolationCount || 0,
+        कैफियत: e.remarks || '-',
+      })),
+      'Time_Dress',
+      'NVC_Time_Dress_Monitoring_Report'
+    );
+  };
+
+  const handleExportFollowUpExcel = () => {
+    exportSheetRows(
+      followUpItems.map((item, idx) => ({
+        'क्र.सं.': idx + 1,
+        स्रोत: FOLLOWUP_SOURCE_LABELS[item.sourceType],
+        'अनुगमन मिति': formatBSDateDisplay(item.monitoringDate) || item.monitoringDate,
+        कार्यालय: item.officeName,
+        समस्या: item.problemSummary,
+        'सुधार कार्य': item.actionRequired,
+        'जिम्मेवार अधिकृत': item.responsibleOfficer,
+        'सम्पन्न मिति': item.dueDate ? formatBSDateDisplay(item.dueDate) : '-',
+        अवस्था: FOLLOWUP_STATUS_LABELS[item.status],
+      })),
+      'FollowUp',
+      'NVC_FollowUp_Report'
+    );
+  };
+
+  const handleExportComparativeExcel = () => {
+    exportSheetRows(
+      [
+        {
+          विवरण: 'कुल दर्ता उजुरी',
+          [`चालु आ.व. (${fiscalComparison.currentFiscalLabel})`]: fiscalComparison.currentTotal,
+          [`अघिल्लो आ.व. (${fiscalComparison.previousFiscalLabel})`]: fiscalComparison.previousTotal,
+        },
+        {
+          विवरण: 'फर्छ्यौट भएका उजुरी',
+          [`चालु आ.व. (${fiscalComparison.currentFiscalLabel})`]: fiscalComparison.currentResolved,
+          [`अघिल्लो आ.व. (${fiscalComparison.previousFiscalLabel})`]: fiscalComparison.previousResolved,
+        },
+        {
+          विवरण: 'चालु उजुरी',
+          [`चालु आ.व. (${fiscalComparison.currentFiscalLabel})`]: fiscalComparison.currentProgress,
+          [`अघिल्लो आ.व. (${fiscalComparison.previousFiscalLabel})`]: fiscalComparison.previousProgress,
+        },
+        {
+          विवरण: 'काम बाँकी उजुरी',
+          [`चालु आ.व. (${fiscalComparison.currentFiscalLabel})`]: fiscalComparison.currentPending,
+          [`अघिल्लो आ.व. (${fiscalComparison.previousFiscalLabel})`]: fiscalComparison.previousPending,
+        },
+        {
+          विवरण: 'फर्छ्यौट दर (%)',
+          [`चालु आ.व. (${fiscalComparison.currentFiscalLabel})`]: fiscalComparison.currentResolutionRate,
+          [`अघिल्लो आ.व. (${fiscalComparison.previousFiscalLabel})`]: fiscalComparison.previousResolutionRate,
+        },
+      ],
+      'Comparative_FY',
+      'NVC_Comparative_FY_Report'
+    );
+  };
+
   return (
     <div className="space-y-4">
+      {/* Centralized Report Center Hub */}
+      <section className="no-print rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+              केन्द्रिकृत प्रतिवेदन केन्द्र (Centralized Report Center)
+            </h2>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              सबै मोड्युलका आधिकारिक Excel, PDF/Print र तुलनात्मक प्रतिवेदन एकै स्थानबाट डाउनलोड गर्नुहोस्
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-900"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            <span>PDF / Print रिपोर्ट</span>
+          </button>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {[
+            {
+              title: 'उजुरीसम्बन्धी प्रतिवेदन',
+              count: `${latinToDevanagari(complaints.length)} अभिलेख`,
+              desc: 'उजुरी सूची, निर्णय र अवस्थासहितको पूर्ण Excel',
+              icon: FileSpreadsheet,
+              onExcel: () => exportComplaintsToExcel(complaints, 'NVC_Complaints_Report'),
+            },
+            {
+              title: 'सेवाग्राही सर्वेक्षण प्रतिवेदन',
+              count: `${latinToDevanagari(surveys.length)} उत्तरदाता`,
+              desc: 'सन्तुष्टि प्रतिशत र कार्यालयगत सर्वेक्षण विवरण',
+              icon: ClipboardList,
+              onExcel: handleExportSurveysExcel,
+            },
+            {
+              title: 'नागरिक बडापत्र अनुगमन',
+              count: `${latinToDevanagari(charters.length)} अनुगमन`,
+              desc: 'बडापत्र स्पष्टता, समस्या र सुधार निर्देशन',
+              icon: ClipboardCheck,
+              onExcel: handleExportChartersExcel,
+            },
+            {
+              title: 'समय/पोशाक अनुगमन प्रतिवेदन',
+              count: `${latinToDevanagari(empMonitoring.length)} अनुगमन`,
+              desc: 'कार्यालयगत समय, पोशाक र अनुपस्थिति कैफियत',
+              icon: Clock3,
+              onExcel: handleExportEmpMonitoringExcel,
+            },
+            {
+              title: 'Follow-up तथा कार्य अनुगमन',
+              count: `${latinToDevanagari(followUpItems.length)} निर्देशन`,
+              desc: 'सुधार निर्देशन र कार्यान्वयन अवस्था प्रतिवेदन',
+              icon: Layers,
+              onExcel: handleExportFollowUpExcel,
+            },
+            {
+              title: 'तुलनात्मक तथा वार्षिक प्रतिवेदन',
+              count: `आ.व. ${latinToDevanagari(fiscalComparison.currentFiscalLabel)}`,
+              desc: 'चालु र अघिल्लो आ.व. को तुलनात्मक तथ्याङ्क',
+              icon: TrendingUp,
+              onExcel: handleExportComparativeExcel,
+            },
+          ].map((card) => {
+            const Icon = card.icon;
+            return (
+              <div
+                key={card.title}
+                className="flex flex-col justify-between rounded-lg border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-950/40"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Icon className="h-4 w-4 text-blue-700 dark:text-blue-400" />
+                      <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
+                        {card.title}
+                      </h3>
+                    </div>
+                    <span className="rounded bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 tabular-nums shadow-2xs dark:bg-slate-800 dark:text-slate-300">
+                      {card.count}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    {card.desc}
+                  </p>
+                </div>
+                <div className="mt-3 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={card.onExcel}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    <Printer className="h-3 w-3" />
+                    <span>PDF</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>

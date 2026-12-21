@@ -1160,7 +1160,7 @@ export function SurveyMonitoringView({
                   {group.items.length ? (
                     <ol className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
                       {group.items.map((item, index) => (
-                        <li key={item.office} className="flex min-w-0 items-center gap-2 py-2.5 text-xs">
+                        <li key={item.officeKey || item.office} className="flex min-w-0 items-center gap-2 py-2.5 text-xs">
                           <span className="font-bold text-blue-700 dark:text-blue-400">{latinToDevanagari(index + 1)}</span>
                           <span className="min-w-0 flex-1 truncate font-semibold text-slate-800 dark:text-slate-200" title={item.office}>{item.office}</span>
                           <span className={`flex shrink-0 flex-col items-end tabular-nums ${group.positive ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
