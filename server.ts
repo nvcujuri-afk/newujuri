@@ -3,195 +3,154 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import {
+  analyzeComplaintWithCentralRag,
+  createDecisionSuggestion,
+  createDetailedLegalAnalysis,
+  getCentralRagStats,
+  retrieveLegalKnowledge,
+  submitQualityFeedback,
+  validateAiSourceConsistency,
+  type FeedbackRating,
+} from './src/services/centralRag';
+import { analyzeInstitutionalDecisions } from './src/services/institutionalDecision';
+import { formatComplaintFromSheet } from './src/services/sheetsApi';
+import type { Complaint } from './src/types/nvc';
+import { chatWithOllama, checkOllamaStatus, enhanceAnalysisWithOllama } from './src/services/ollamaService';
+import {
+  getLegalTextAuditReport,
+  resolveLegalPdf,
+  submitLegalTextVerification,
+  type VerificationStatus,
+} from './src/services/legalVerification';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
+const SHEETS_WEB_APP_URL =
+  process.env.VITE_GOOGLE_SHEETS_URL?.trim() ||
+  'https://script.google.com/macros/s/AKfycbwhTvlnGTDa2YzZjDw6U7z1KJyIZ3BvmY7j-7LCZmDqw_lSGDyhTFGFRzKG3_Fu1fCWRg/exec';
+const SHEETS_API_KEY =
+  process.env.GOOGLE_SHEETS_API_KEY?.trim() || 'nvc2026secretkey';
 
-function createAiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    return null;
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+async function fetchOfficialComplaints(sessionToken: string): Promise<Complaint[]> {
+  const url = new URL(SHEETS_WEB_APP_URL);
+  url.searchParams.set('action', 'getComplaints');
+  url.searchParams.set('apiKey', SHEETS_API_KEY);
+  url.searchParams.set('authToken', sessionToken);
+  url.searchParams.set('t', String(Date.now()));
+
+  const resp = await fetch(url, {
+    method: 'GET',
+    cache: 'no-store',
   });
-}
-
-function alignInvestigationProcedure(committeeDecision: string, modelProcedure: string): string {
-  const d = String(committeeDecision || '').trim();
-  if (!d) return modelProcedure || '';
-  const pairs: Array<{ re: RegExp; proc: string }> = [
-    {
-      re: /अख्तियार दुरुपयोग अनुसन्धान आयोगलाई सम्बोधन/i,
-      proc: 'अख्तियार दुरुपयोग अनुसन्धान आयोगसँग समन्वय राख्दै केन्द्रलाई बोधार्थ अभिलेख गर्ने; थप आधार प्रमाण वा उजुरी प्राप्त भएपछि समितिमा पुनः प्रस्तुत गर्ने।',
-    },
-    {
-      re: /अन्य निकायलाई सम्बोधन गरी केन्द्रलाई बोधार्थ.*सो निकायमा लेखी पठाउने/i,
-      proc: 'सम्बोधित अन्य निकायमा आवश्यक छानविन तथा कारबाही गरी केन्द्रलाई जानकारी आउने गरी लेखी पठाउने; प्रतिवेदन प्राप्त भएपछि अभिलेख तथा अनुगमन गर्ने।',
-    },
-    {
-      re: /उजुरीमा उल्लेखित व्यहोरा स्पष्ट नभएकोले.*तामेलीमा राख्ने/i,
-      proc: 'उजुरीमा उल्लेखित व्यहोरा स्पष्ट नभएकोले तामेलीमा राखी थप स्पष्ट विवरण सहितको उजुरी प्राप्त भएपछि छानविन प्रक्रिया सञ्चालन गर्ने।',
-    },
-    {
-      re: /उजुरीका सम्बन्धमा पछि थप आधार प्रमाण फेला परेमा.*तामेलीमा राख्ने/i,
-      proc: 'थप आधार प्रमाण प्राप्त भएपछि सोही बमोजिम कारबाही हुने सम्भावनाका लागि उजुरीलाई तामेलीमा राखी नियमित अनुगमन गर्ने।',
-    },
-    {
-      re: /छानविन गर्न टोली गठन गर्ने/i,
-      proc: 'उजुरीमा उल्लेखित विषयमा छानविन गर्न समितिबाट टोली गठन गरी कार्यदिशा, समयसीमा र प्रतिवेदन ढाँचा तोकी अनुसन्धान अघि बढाउने।',
-    },
-    {
-      re: /छानविन गरी राय सहितको प्रतिवेदन पठाउन लेखी पठाउने/i,
-      proc: 'उजुरीमा उल्लेखित विषयमा छानविन गरी राय सहितको प्रतिवेदन तयार पारी सम्बन्धित निकाय वा केन्द्रमा पठाउने प्रकृया पूरा गर्ने।',
-    },
-    {
-      re: /आवश्यक छानविन गरी कारबाही गर्न लेखी पठाउने/i,
-      proc: 'आवश्यक छानविन सम्पन्न गरी निष्कर्षसहित कानुन बमोजिम कारबाही अघि बढाउने प्रक्रिया (प्रमाण सङ्कलन, तथ्य विश्लेषण, निर्णय) अगाडि बढाउने।',
-    },
-    {
-      re: /आवश्यक छानविन तथा कारबाही गरी केन्द्रलाई जानकारी गराउन लेखी पठाउने/i,
-      proc: 'छानविन तथा कारबाही गरी प्राप्त नतिजा र जानकारी केन्द्रमा पेश गर्न आवश्यक पत्राचार र प्रतिवेदन तयार गर्ने प्रकृया अघि बढाउने।',
-    },
-    {
-      re: /सम्बद्ध विवरण कागजात सहित राय\/?प्रतिक्रिया माग गर्ने/i,
-      proc: 'सम्बद्ध विवरण कागजात सहित राय/प्रतिक्रिया माग गरी छानविन अघि बढाउने।',
-    },
-    {
-      re: /बुँदागत रुपमा राय प्रतिक्रिया माग गर्ने/i,
-      proc: 'उजुरीमा उल्लेखित विषयमा बुँदागत रुपमा राय/प्रतिक्रिया माग गरी प्राप्त जवाफका आधारमा छानविन गर्ने।',
-    },
-  ];
-
-  for (const pair of pairs) {
-    if (pair.re.test(d)) return pair.proc;
+  const text = await resp.text();
+  const trimmed = text.trim();
+  if (!resp.ok) {
+    throw new Error(`Google Sheets HTTP ${resp.status}`);
   }
-  return modelProcedure || '';
+  if (!trimmed || trimmed.startsWith('<')) {
+    throw new Error('Google Sheets returned HTML or an empty response');
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error('Google Sheets returned invalid JSON');
+  }
+
+  const rawRows =
+    Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object' && Array.isArray((parsed as { data?: unknown }).data)
+        ? (parsed as { data: unknown[] }).data
+        : null;
+  if (!rawRows) {
+    throw new Error('Google Sheets complaint response has no data array');
+  }
+
+  return rawRows
+    .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === 'object')
+    .map(formatComplaintFromSheet)
+    .filter((complaint): complaint is Complaint => Boolean(complaint));
 }
 
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
 
+  // Warm up local legal RAG index at startup
+  try {
+    const ragStats = getCentralRagStats();
+    console.log('Central Legal RAG initialized:', ragStats);
+  } catch (err) {
+    console.warn('Local Legal RAG warmup warning:', err);
+  }
+
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true, service: 'nvc-dashboard' });
+  });
+
+  app.get('/api/ai/health', async (_req: Request, res: Response) => {
+    try {
+      const ollama = await checkOllamaStatus();
+      const rag = getCentralRagStats();
+      res.json({ ok: true, ollama, rag });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'AI health check failed',
+      });
+    }
   });
 
   app.post('/api/ai/analyze', async (req: Request, res: Response) => {
     try {
       const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
-      const actsHint = typeof req.body?.actsHint === 'string' ? req.body.actsHint.trim() : '';
+      const ministry = typeof req.body?.ministry === 'string' ? req.body.ministry.trim() : undefined;
+      const district = typeof req.body?.district === 'string' ? req.body.district.trim() : undefined;
+      const location = typeof req.body?.location === 'string' ? req.body.location.trim() : undefined;
+      const accused = typeof req.body?.accused === 'string' ? req.body.accused.trim() : undefined;
+
       if (!description || description.length < 5) {
         res.status(400).json({ success: false, error: 'विश्लेषणका लागि उजुरीको विवरण आवश्यक छ।' });
         return;
       }
 
-      const ai = createAiClient();
-      if (!ai) {
-        res.status(503).json({
-          success: false,
-          error: 'GEMINI_API_KEY कन्फिगर गरिएको छैन।',
-        });
-        return;
-      }
-
-      const prompt = `तपाईं राष्ट्रिय सतर्कता केन्द्र (नेपाल सरकार) को उजुरी विश्लेषण विशेषज्ञ हुनुहुन्छ। तल दिइएको उजुरीको विवरण पढेर नेपालको प्रचलित ऐन, नियम र कानूनहरूको आधारमा विश्लेषण गरी JSON ढाँचामा उत्तर दिनुहोस्:
-
-1. priority: "उच्च", "मध्यम", वा "न्यून"
-2. classification: उजुरीको वर्ग (जस्तै: भ्रष्टाचार, सार्वजनिक खरिद/ठेक्का, पूर्वाधार निर्माण, सेवा प्रवाह, कर्मचारी आचरण, नीति/निर्णय प्रक्रिया, अन्य)
-3. summary: उजुरीको संक्षिप्त सारांश (नेपालीमा, २-३ वाक्य)
-4. suggestedLaws: नेपालका विद्यमान ऐन, संहिता वा नियमावलीहरू र तिनका विशिष्ट दफा/नियम नम्बरसहित (कम्तीमा २, बढीमा ५ वटा)
-5. committeeDecision: तलको सूचीमध्ये सबैभन्दा उपयुक्त एउटा मात्र निर्णय प्रस्ताव छानी जस्ताको तस्तै लेख्नुहोस्:
-   - उजुरीमा उल्लेखित विषयमा बुँदागत रुपमा राय प्रतिक्रिया माग गर्ने।
-   - सम्बद्ध विवरण कागजात सहित राय/प्रतिक्रिया माग गर्ने।
-   - आवश्यक छानविन तथा कारबाही गरी केन्द्रलाई जानकारी गराउन लेखी पठाउने।
-   - आवश्यक छानविन गरी कारबाही गर्न लेखी पठाउने।
-   - उजुरीमा उल्लेखित विषयमा छानविन गरी राय सहितको प्रतिवेदन पठाउन लेखी पठाउने।
-   - उजुरीमा उल्लेखित विषयमा छानविन गर्न टोली गठन गर्ने।
-   - अख्तियार दुरुपयोग अनुसन्धान आयोगलाई सम्बोधन गरी केन्द्रलाई बोधार्थ दिइएकोमा सो आयोगबाट समेत छानविन भैरहेको हुनसक्ने भएकोले पछि थप आधार प्रमाण फेला परेमा वा थप उजुरी प्राप्त भएमा सोही बमोजिम हुने नै हुँदा हाल तामेलीमा राख्ने।
-   - अन्य निकायलाई सम्बोधन गरी केन्द्रलाई बोधार्थ दिइएकोमा आवश्यक छानविन तथा कारबाही गरी केन्द्रलाई जानकारी गराउन सो निकायमा लेखी पठाउने।
-   - उजुरीका सम्बन्धमा पछि थप आधार प्रमाण फेला परेमा सोही बमोजिम हुने नै हुँदा हाल उजुरीलाई तामेलीमा राख्ने।
-   - उजुरीमा उल्लेखित व्यहोरा स्पष्ट नभएकोले पछि थप स्पष्ट व्यहोराको उजुरी प्राप्त हुन आएमा सोही बमोजिम हुने नै हुँदा हाल उजुरीलाई तामेलीमा राख्ने।
-6. investigationProcedure: माथि छानिएको committeeDecision सँग पूर्ण मेल खाने चरणबद्ध छानविन प्रकृया।
-
-${actsHint ? `सन्दर्भ ऐन सूची:\n${actsHint}\n` : ''}
-उजुरीको विवरण:
-${description}`;
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              priority: { type: Type.STRING },
-              classification: { type: Type.STRING },
-              summary: { type: Type.STRING },
-              committeeDecision: { type: Type.STRING },
-              investigationProcedure: { type: Type.STRING },
-              suggestedLaws: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    name: { type: Type.STRING },
-                    section: { type: Type.STRING },
-                    description: { type: Type.STRING },
-                  },
-                  required: ['name', 'section', 'description'],
-                },
-              },
-            },
-            required: [
-              'priority',
-              'classification',
-              'summary',
-              'committeeDecision',
-              'investigationProcedure',
-              'suggestedLaws',
-            ],
-          },
-        },
+      const ragResult = analyzeComplaintWithCentralRag({
+        description,
+        ministry,
+        district,
+        location,
+        accused,
+        complaintDate:
+          typeof req.body?.complaintDate === 'string'
+            ? req.body.complaintDate.trim() || undefined
+            : undefined,
+        currentDate:
+          typeof req.body?.currentDate === 'string'
+            ? req.body.currentDate.trim() || undefined
+            : undefined,
       });
 
-      const rawText = response.text || '{}';
-      const parsed = JSON.parse(rawText) as {
-        priority?: string;
-        classification?: string;
-        summary?: string;
-        committeeDecision?: string;
-        investigationProcedure?: string;
-        suggestedLaws?: Array<{ name: string; section?: string; description?: string }>;
-      };
-
-      const committeeDecision = parsed.committeeDecision || '';
-      const investigationProcedure = alignInvestigationProcedure(
-        committeeDecision,
-        parsed.investigationProcedure || ''
+      const finalResult = await enhanceAnalysisWithOllama(
+        { description, ministry, district, location, accused },
+        ragResult
       );
 
       res.json({
         success: true,
-        priority: parsed.priority || 'मध्यम',
-        classification: parsed.classification || 'अन्य',
-        summary: parsed.summary || '',
-        committeeDecision,
-        investigationProcedure,
-        suggestedLaws: Array.isArray(parsed.suggestedLaws) ? parsed.suggestedLaws : [],
-        source: 'gemini',
+        ...finalResult,
+        centralRag: ragResult.centralRag,
       });
     } catch (error) {
-      console.error('AI analyze error:', error);
+      console.error('Local AI analyze error:', error);
       res.status(500).json({
         success: false,
-        error: 'AI विश्लेषण सेवामा त्रुटि देखियो।',
+        error: 'स्थानीय AI कानूनी विश्लेषण सेवामा त्रुटि देखियो।',
       });
     }
   });
@@ -208,44 +167,326 @@ ${description}`;
         return;
       }
 
-      const ai = createAiClient();
-      if (!ai) {
+      const complaintDate =
+        typeof req.body?.complaintDate === 'string'
+          ? req.body.complaintDate.trim() || undefined
+          : undefined;
+      const currentDate =
+        typeof req.body?.currentDate === 'string'
+          ? req.body.currentDate.trim() || undefined
+          : undefined;
+      const ragResult = retrieveLegalKnowledge(message, { complaintDate, currentDate });
+      const result = await chatWithOllama(
+        message,
+        contextSummary,
+        history,
+        ragResult.suggestedLaws
+      );
+      if (!result.ok) {
         res.status(503).json({
           success: false,
-          error: 'GEMINI_API_KEY कन्फिगर गरिएको छैन।',
+          error: result.error || 'स्थानीय Ollama सहायक हाल उपलब्ध छैन।',
         });
         return;
       }
 
-      const conversationHistory = history
-        .map((item: { role?: string; text?: string }) => {
-          const speaker = item.role === 'user' ? 'प्रयोगकर्ता' : 'सहायक';
-          return `${speaker}: ${String(item.text || '')}`;
-        })
-        .join('\n');
-
-      const prompt = `${contextSummary ? `प्रणालीको हालको तथ्याङ्क सन्दर्भ:\n${contextSummary}\n\n` : ''}${
-        conversationHistory ? `अघिल्लो संवाद:\n${conversationHistory}\n\n` : ''
-      }प्रयोगकर्ताको प्रश्न: ${message}`;
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          systemInstruction:
-            'तपाईं राष्ट्रिय सतर्कता केन्द्र (National Vigilance Centre, Nepal) को उजुरी व्यवस्थापन प्रणालीका लागि NVC AI सहायक हुनुहुन्छ। स्पष्ट, शिष्ट, र संक्षिप्त नेपाली (वा प्रयोगकर्ताले अंग्रेजीमा सोधे अंग्रेजी) मा उत्तर दिनुहोस्। तथ्याङ्क सोधिएमा दिइएको प्रणाली सन्दर्भमा आधारित सही संख्या मात्र बताउनुहोस्। अनावश्यक अनुमान नगर्नुहोस्।',
-        },
-      });
-
       res.json({
         success: true,
-        reply: response.text || 'माफ गर्नुहोस्, हाल उत्तर तयार गर्न सकिएन।',
+        reply: result.reply,
+        model: result.model,
+        retrievedSources: ragResult.suggestedLaws,
+        centralRag: ragResult.centralRag,
       });
     } catch (error) {
-      console.error('AI chat error:', error);
+      console.error('Local AI chat error:', error);
       res.status(500).json({
         success: false,
-        error: 'AI सहायकसँग जडान हुन सकेन।',
+        error: 'स्थानीय AI सहायकसँग जडान हुन सकेन।',
+      });
+    }
+  });
+
+  app.post('/api/ai/suggest', (req: Request, res: Response) => {
+    try {
+      const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+      if (!description || description.length < 5) {
+        res.status(400).json({ success: false, error: 'निर्णय सुझावका लागि उजुरी विवरण आवश्यक छ।' });
+        return;
+      }
+
+      const result = createDecisionSuggestion({
+        description,
+        ministry:
+          typeof req.body?.ministry === 'string' ? req.body.ministry.trim() || undefined : undefined,
+        district:
+          typeof req.body?.district === 'string' ? req.body.district.trim() || undefined : undefined,
+        location:
+          typeof req.body?.location === 'string' ? req.body.location.trim() || undefined : undefined,
+        accused:
+          typeof req.body?.accused === 'string' ? req.body.accused.trim() || undefined : undefined,
+        complaintDate:
+          typeof req.body?.complaintDate === 'string'
+            ? req.body.complaintDate.trim() || undefined
+            : undefined,
+        currentDate:
+          typeof req.body?.currentDate === 'string'
+            ? req.body.currentDate.trim() || undefined
+            : undefined,
+      });
+      res.json({ success: true, ...result });
+    } catch (error) {
+      console.error('AI decision suggestion error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'कानुनी तथा निर्णय सुझाव सेवामा त्रुटि देखियो।',
+      });
+    }
+  });
+
+  app.post('/api/ai/legal-analysis', (req: Request, res: Response) => {
+    try {
+      const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+      if (!description || description.length < 5) {
+        res.status(400).json({ success: false, error: 'कानुनी विश्लेषणका लागि उजुरी विवरण आवश्यक छ।' });
+        return;
+      }
+
+      const result = createDetailedLegalAnalysis({
+        description,
+        ministry:
+          typeof req.body?.ministry === 'string' ? req.body.ministry.trim() || undefined : undefined,
+        district:
+          typeof req.body?.district === 'string' ? req.body.district.trim() || undefined : undefined,
+        location:
+          typeof req.body?.location === 'string' ? req.body.location.trim() || undefined : undefined,
+        accused:
+          typeof req.body?.accused === 'string' ? req.body.accused.trim() || undefined : undefined,
+        complaintDate:
+          typeof req.body?.complaintDate === 'string'
+            ? req.body.complaintDate.trim() || undefined
+            : undefined,
+        currentDate:
+          typeof req.body?.currentDate === 'string'
+            ? req.body.currentDate.trim() || undefined
+            : undefined,
+      });
+      res.json({ success: true, ...result });
+    } catch (error) {
+      console.error('AI legal analysis error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'विस्तृत कानुनी विश्लेषण सेवामा त्रुटि देखियो।',
+      });
+    }
+  });
+
+  app.post('/api/ai/qa', (req: Request, res: Response) => {
+    try {
+      const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+      if (!description || description.length < 5) {
+        res.status(400).json({ success: false, error: 'QA परीक्षणका लागि प्रश्न आवश्यक छ।' });
+        return;
+      }
+
+      const result = validateAiSourceConsistency({
+        description,
+        complaintDate:
+          typeof req.body?.complaintDate === 'string'
+            ? req.body.complaintDate.trim() || undefined
+            : undefined,
+        currentDate:
+          typeof req.body?.currentDate === 'string'
+            ? req.body.currentDate.trim() || undefined
+            : undefined,
+      });
+
+      res.json({ success: true, qa: result });
+    } catch (error) {
+      console.error('AI source QA error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'AI स्रोत QA परीक्षणमा त्रुटि देखियो।',
+      });
+
+    }
+  });
+
+  app.post('/api/ai/institutional-decisions', async (req: Request, res: Response) => {
+    const requestId = crypto.randomUUID();
+    try {
+      const query = req.body?.query;
+      const complaints = req.body?.complaints;
+      const user = req.body?.user;
+      const description =
+        typeof query?.description === 'string' ? query.description.trim() : '';
+      if (!description || description.length < 5) {
+        res.status(400).json({
+          success: false,
+          data: null,
+          error: {
+            code: 'INVALID_QUERY',
+            message: 'उजुरी विवरण आवश्यक छ।',
+            requestId,
+          },
+        });
+        return;
+      }
+      if (!user || typeof user.username !== 'string') {
+        res.status(400).json({
+          success: false,
+          data: null,
+          error: {
+            code: 'INVALID_RETRIEVAL_CONTEXT',
+            message: 'पहुँच र अभिलेख जानकारी आवश्यक छ।',
+            requestId,
+          },
+        });
+        return;
+      }
+
+      let complaintRecords: Complaint[];
+      if (Array.isArray(complaints) && complaints.length > 0) {
+        complaintRecords = complaints;
+      } else {
+        const sessionToken =
+          typeof user.sessionToken === 'string' ? user.sessionToken.trim() : '';
+        if (!sessionToken) {
+          res.status(401).json({
+            success: false,
+            data: null,
+            error: {
+              code: 'SESSION_EXPIRED',
+              message: 'प्रमाणीकरण सत्र समाप्त भएको छ। पुनः लगइन गर्नुहोस्।',
+              requestId,
+            },
+          });
+          return;
+        }
+        complaintRecords = await fetchOfficialComplaints(sessionToken);
+      }
+
+      const analysis = analyzeInstitutionalDecisions(
+        {
+          description,
+          accused: typeof query.accused === 'string' ? query.accused.trim() : undefined,
+          ministry: typeof query.ministry === 'string' ? query.ministry.trim() : undefined,
+          district: typeof query.district === 'string' ? query.district.trim() : undefined,
+          location: typeof query.location === 'string' ? query.location.trim() : undefined,
+          complaintDate:
+            typeof query.complaintDate === 'string'
+              ? query.complaintDate.trim() || undefined
+              : undefined,
+        },
+        complaintRecords,
+        user
+      );
+      res.json({ success: true, data: analysis, error: null });
+    } catch (error) {
+      console.error(
+        `[institutional-decisions][${requestId}] retrieval failed`,
+        error
+      );
+      res.status(500).json({
+        success: false,
+        data: null,
+        error: {
+          code: 'COMPLAINT_RETRIEVAL_FAILED',
+          message: 'समान प्रकृतिका पुराना उजुरी खोज्न सकिएन।',
+          requestId,
+        },
+      });
+    }
+  });
+
+  app.post('/api/ai/feedback', (req: Request, res: Response) => {
+    try {
+      const validRatings: FeedbackRating[] = [
+        'सही',
+        'आंशिक रूपमा सही',
+        'सुधार आवश्यक',
+        'गलत कानुनी स्रोत',
+        'थप प्रमाण आवश्यक',
+      ];
+      const rating = req.body?.rating;
+      if (!validRatings.includes(rating)) {
+        res.status(400).json({ success: false, error: 'मान्य समीक्षा मूल्याङ्कन आवश्यक छ।' });
+        return;
+      }
+
+      const record = submitQualityFeedback({
+        analysisId:
+          typeof req.body?.analysisId === 'string' ? req.body.analysisId.trim() : undefined,
+        reviewedBy:
+          typeof req.body?.reviewedBy === 'string' ? req.body.reviewedBy.trim() : '',
+        rating,
+        notes: typeof req.body?.notes === 'string' ? req.body.notes.trim() : undefined,
+        chunkIds: Array.isArray(req.body?.chunkIds)
+          ? req.body.chunkIds.filter((id: unknown): id is string => typeof id === 'string')
+          : undefined,
+        issueType:
+          typeof req.body?.issueType === 'string' ? req.body.issueType.trim() : undefined,
+      });
+
+      res.status(201).json({ success: true, feedback: record });
+    } catch (error) {
+      console.error('AI feedback error:', error);
+      res.status(400).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'समीक्षा Feedback सुरक्षित हुन सकेन।',
+      });
+    }
+  });
+
+  app.get('/api/legal-verification/audit', (_req: Request, res: Response) => {
+    try {
+      res.json({ success: true, report: getLegalTextAuditReport() });
+    } catch (error) {
+      res.status(404).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Audit report unavailable',
+      });
+    }
+  });
+
+  app.get('/api/legal-verification/pdf/:actName', (req: Request, res: Response) => {
+    try {
+      res.sendFile(resolveLegalPdf(req.params.actName));
+    } catch (error) {
+      res.status(404).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Original PDF unavailable',
+      });
+    }
+  });
+
+  app.post('/api/legal-verification/verify', (req: Request, res: Response) => {
+    try {
+      const status = req.body?.status as VerificationStatus;
+      if (status !== 'verified' && status !== 'rejected') {
+        res.status(400).json({ success: false, error: 'Invalid verification status' });
+        return;
+      }
+      const record = submitLegalTextVerification({
+        chunkId: typeof req.body?.chunkId === 'string' ? req.body.chunkId.trim() : '',
+        actName: typeof req.body?.actName === 'string' ? req.body.actName.trim() : '',
+        sectionNumber:
+          typeof req.body?.sectionNumber === 'string'
+            ? req.body.sectionNumber.trim()
+            : undefined,
+        status,
+        reviewer: typeof req.body?.reviewer === 'string' ? req.body.reviewer.trim() : '',
+        sourceMatch: req.body?.sourceMatch === true,
+        correctedText:
+          typeof req.body?.correctedText === 'string'
+            ? req.body.correctedText.trim()
+            : undefined,
+        notes: typeof req.body?.notes === 'string' ? req.body.notes.trim() : undefined,
+      });
+      res.status(201).json({ success: true, verification: record });
+    } catch (error) {
+      res.status(400).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Verification failed',
       });
     }
   });

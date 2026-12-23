@@ -4,19 +4,22 @@ import { normalizePptxColor, normalizePptxCssValue } from './pptxColors';
 
 const SLIDE_WIDTH = 13.333;
 const SLIDE_HEIGHT = 7.5;
-const FONT_FACE = 'Noto Sans Devanagari';
-const NAVY = normalizePptxColor('#12315A');
-const BLUE = normalizePptxColor('#2457A7');
+const FONT_FACE = 'Nirmala UI';
+const FONT_OPTIONS = { fontFace: FONT_FACE, lang: 'ne-NP' };
+const NAVY = normalizePptxColor('#113863');
+const BLUE = normalizePptxColor('#1B5698');
 const TEAL = normalizePptxColor('#078A9B');
 const RED = normalizePptxColor('#C63842');
 const GREEN = normalizePptxColor('#23834A');
-const INK = normalizePptxColor('#172B45');
-const MUTED = normalizePptxColor('#5F6F82');
+const INK = normalizePptxColor('#263445');
+const MUTED = normalizePptxColor('#64748B');
 const GRID = normalizePptxColor('#D9E1EA');
-const PALE = normalizePptxColor('#F3F6FA');
+const PALE = normalizePptxColor('#EAF2FA');
 const WHITE = normalizePptxColor('#FFFFFF');
 const AMBER = normalizePptxColor('#D98E04');
 const PURPLE = normalizePptxColor('#7957A5');
+const COVER_MASTER = 'NVC_COVER';
+const CONTENT_MASTER = 'NVC_CONTENT';
 
 const CAPTURE_COLOR_PROPERTIES = [
   'color',
@@ -102,6 +105,12 @@ export interface DashboardReportDefinition {
   sections: readonly ReportAnalysisSection[];
   tables?: readonly ReportTable[];
   coverage: readonly ReportCoverageCheck[];
+}
+
+export interface DashboardPptxAssets {
+  coverBackgroundData: string;
+  contentBackgroundData: string;
+  emblemData: string;
 }
 
 export interface OptionCoverageResult {
@@ -272,8 +281,170 @@ export async function captureDashboardMap(
   }
 }
 
+async function loadBrandImage(path: string): Promise<ImageBitmap> {
+  const response = await fetch(path);
+  if (!response.ok) {
+    throw new Error(`Could not load PPTX branding image (${response.status}): ${path}`);
+  }
+  return createImageBitmap(await response.blob());
+}
+
+function renderSlideBackground(image: ImageBitmap, cover: boolean): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1600;
+  canvas.height = 900;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Could not create a canvas for the PPTX background.');
+
+  const scale = Math.max(canvas.width / image.width, canvas.height / image.height);
+  const sourceWidth = canvas.width / scale;
+  const sourceHeight = canvas.height / scale;
+  const sourceX = (image.width - sourceWidth) / 2;
+  const sourceY = (image.height - sourceHeight) / 2;
+  context.drawImage(
+    image,
+    sourceX,
+    sourceY,
+    sourceWidth,
+    sourceHeight,
+    0,
+    0,
+    canvas.width,
+    canvas.height
+  );
+
+  if (cover) {
+    context.fillStyle = 'rgba(17, 56, 99, 0.20)';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    const coverTint = context.createLinearGradient(0, 0, canvas.width, 0);
+    coverTint.addColorStop(0, 'rgba(27, 86, 152, 0.17)');
+    coverTint.addColorStop(0.65, 'rgba(27, 86, 152, 0.02)');
+    coverTint.addColorStop(1, 'rgba(180, 35, 45, 0.12)');
+    context.fillStyle = coverTint;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    const lowerShade = context.createLinearGradient(0, 0, 0, canvas.height);
+    lowerShade.addColorStop(0, 'rgba(17, 56, 99, 0)');
+    lowerShade.addColorStop(1, 'rgba(17, 56, 99, 0.42)');
+    context.fillStyle = lowerShade;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+  } else {
+    context.fillStyle = 'rgba(255, 255, 255, 0.90)';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    const contentTint = context.createLinearGradient(0, 0, canvas.width, 0);
+    contentTint.addColorStop(0, 'rgba(234, 242, 250, 0.18)');
+    contentTint.addColorStop(0.55, 'rgba(255, 255, 255, 0)');
+    contentTint.addColorStop(1, 'rgba(252, 235, 236, 0.14)');
+    context.fillStyle = contentTint;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  return canvas.toDataURL('image/jpeg', 0.88);
+}
+
+function renderEmblem(image: ImageBitmap): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Could not create a canvas for the PPTX emblem.');
+  context.drawImage(image, 0, 0);
+  return canvas.toDataURL('image/png');
+}
+
+export async function loadDashboardPptxAssets(): Promise<DashboardPptxAssets> {
+  const hero = await loadBrandImage('/assets/aistudio/homepage-bg_9d64a438.webp');
+  try {
+    const emblem = await loadBrandImage('/assets/aistudio/emblem_3f8b5b98.webp');
+    try {
+      return {
+        coverBackgroundData: renderSlideBackground(hero, true),
+        contentBackgroundData: renderSlideBackground(hero, false),
+        emblemData: renderEmblem(emblem),
+      };
+    } finally {
+      emblem.close();
+    }
+  } finally {
+    hero.close();
+  }
+}
+
 type Presentation = InstanceType<typeof PptxGenJS>;
 type Slide = ReturnType<Presentation['addSlide']>;
+
+function defineReportMasters(deck: Presentation, assets: DashboardPptxAssets): void {
+  deck.defineSlideMaster({
+    title: COVER_MASTER,
+    background: { color: NAVY },
+    objects: [
+      {
+        image: {
+          data: assets.coverBackgroundData,
+          x: 0,
+          y: 0,
+          w: SLIDE_WIDTH,
+          h: SLIDE_HEIGHT,
+          altText: 'National Vigilance Centre hero background',
+        },
+      },
+      {
+        rect: {
+          x: 0.58,
+          y: 0.35,
+          w: 0.96,
+          h: 0.96,
+          line: { color: WHITE, transparency: 100 },
+          fill: { color: WHITE },
+        },
+      },
+      {
+        image: {
+          data: assets.emblemData,
+          x: 0.65,
+          y: 0.42,
+          w: 0.82,
+          h: 0.82,
+          altText: 'National Vigilance Centre emblem',
+        },
+      },
+    ],
+  });
+  deck.defineSlideMaster({
+    title: CONTENT_MASTER,
+    background: { color: WHITE },
+    objects: [
+      {
+        image: {
+          data: assets.contentBackgroundData,
+          x: 0,
+          y: 0,
+          w: SLIDE_WIDTH,
+          h: SLIDE_HEIGHT,
+          altText: 'Soft National Vigilance Centre hero background',
+        },
+      },
+      {
+        rect: {
+          x: 0.53,
+          y: 0.17,
+          w: 0.52,
+          h: 0.52,
+          line: { color: WHITE, transparency: 100 },
+          fill: { color: WHITE },
+        },
+      },
+      {
+        image: {
+          data: assets.emblemData,
+          x: 0.57,
+          y: 0.21,
+          w: 0.44,
+          h: 0.44,
+          altText: 'National Vigilance Centre emblem',
+        },
+      },
+    ],
+  });
+}
 
 function addAccentBar(slide: Slide, reportTitle: string): void {
   slide.addShape('rect', {
@@ -309,22 +480,22 @@ function addAccentBar(slide: Slide, reportTitle: string): void {
     fill: { color: GREEN },
   });
   slide.addText('राष्ट्रिय सतर्कता केन्द्र', {
-    x: 0.58,
+    x: 1.12,
     y: 0.25,
-    w: 4.6,
+    w: 4.1,
     h: 0.22,
-    fontFace: FONT_FACE,
+    ...FONT_OPTIONS,
     fontSize: 9,
     color: MUTED,
     margin: 0,
   });
   slide.addText(reportTitle, {
     x: 0.58,
-    y: 0.52,
+    y: 0.73,
     w: 12.15,
-    h: 0.43,
-    fontFace: FONT_FACE,
-    fontSize: 19,
+    h: 0.22,
+    ...FONT_OPTIONS,
+    fontSize: 16,
     bold: true,
     color: NAVY,
     fit: 'shrink',
@@ -341,12 +512,12 @@ function addFooter(slide: Slide, slideNumber: number, reportDate: string): void 
     h: 0,
     line: { color: GRID, width: 0.6 },
   });
-  slide.addText(`आधिकारिक विश्लेषण प्रतिवेदन · तयार मिति ${reportDate}`, {
+  slide.addText(`राष्ट्रिय सतर्कता केन्द्र · तयार मिति ${reportDate}`, {
     x: 0.6,
     y: 7.18,
     w: 10.6,
     h: 0.16,
-    fontFace: FONT_FACE,
+    ...FONT_OPTIONS,
     fontSize: 7,
     color: MUTED,
     margin: 0,
@@ -356,7 +527,7 @@ function addFooter(slide: Slide, slideNumber: number, reportDate: string): void 
     y: 7.17,
     w: 0.8,
     h: 0.18,
-    fontFace: FONT_FACE,
+    ...FONT_OPTIONS,
     fontSize: 8,
     color: MUTED,
     align: 'right',
@@ -377,7 +548,7 @@ function addContentHeader(
     y: 1.02,
     w: 12.05,
     h: 0.3,
-    fontFace: FONT_FACE,
+    ...FONT_OPTIONS,
     fontSize: 9,
     color: MUTED,
     fit: 'shrink',
@@ -392,75 +563,87 @@ function addCoverSlide(
   report: DashboardReportDefinition,
   slideNumber: number
 ): void {
-  const slide = deck.addSlide();
-  slide.background = { color: WHITE };
-  addAccentBar(slide, report.title);
+  const slide = deck.addSlide(COVER_MASTER);
+  slide.addText('राष्ट्रिय सतर्कता केन्द्र', {
+    x: 1.72,
+    y: 0.55,
+    w: 8.8,
+    h: 0.3,
+    ...FONT_OPTIONS,
+    fontSize: 14,
+    bold: true,
+    color: WHITE,
+    margin: 0,
+  });
   slide.addShape('rect', {
     x: 0.62,
-    y: 1.38,
-    w: 0.09,
-    h: 3.12,
-    line: { color: BLUE, transparency: 100 },
-    fill: { color: BLUE },
+    y: 1.62,
+    w: 12.08,
+    h: 4.55,
+    line: { color: WHITE, transparency: 82, width: 0.8 },
+    fill: { color: NAVY, transparency: 38 },
+  });
+  slide.addText(report.title, {
+    x: 1.02,
+    y: 2.15,
+    w: 11.25,
+    h: 0.76,
+    ...FONT_OPTIONS,
+    fontSize: 27,
+    bold: true,
+    color: WHITE,
+    fit: 'shrink',
+    margin: 0,
+    breakLine: false,
+  });
+  slide.addShape('rect', {
+    x: 1.02,
+    y: 3.08,
+    w: 0.92,
+    h: 0.055,
+    line: { color: AMBER, transparency: 100 },
+    fill: { color: AMBER },
   });
   slide.addText(report.subtitle, {
-    x: 1.0,
-    y: 1.48,
-    w: 10.9,
-    h: 0.95,
-    fontFace: FONT_FACE,
-    fontSize: 25,
-    bold: true,
-    color: INK,
-    fit: 'shrink',
-    margin: 0,
-    breakLine: false,
-    valign: 'middle',
-  });
-  slide.addText('उजुरी व्यवस्थापन, अनुगमन तथा मूल्याङ्कनका लागि तथ्याङ्कमा आधारित प्रतिवेदन', {
     x: 1.02,
-    y: 2.64,
-    w: 10.7,
-    h: 0.46,
-    fontFace: FONT_FACE,
-    fontSize: 12,
-    color: MUTED,
+    y: 3.4,
+    w: 10.8,
+    h: 0.76,
+    ...FONT_OPTIONS,
+    fontSize: 18,
+    color: WHITE,
     fit: 'shrink',
     margin: 0,
   });
-  slide.addShape('roundRect', {
-    x: 1.0,
-    y: 3.43,
-    w: 11.2,
-    h: 1.45,
-    rectRadius: 0.08,
-    line: { color: GRID, width: 0.8 },
-    fill: { color: PALE },
-  });
-  slide.addText(`लागू फिल्टर: ${report.filters}`, {
-    x: 1.28,
-    y: 3.72,
-    w: 10.65,
-    h: 0.68,
-    fontFace: FONT_FACE,
-    fontSize: 12,
-    color: INK,
-    fit: 'shrink',
-    margin: 0,
-    breakLine: false,
-    valign: 'middle',
+  slide.addShape('rect', {
+    x: 1.02,
+    y: 4.72,
+    w: 11.25,
+    h: 0.58,
+    line: { color: WHITE, transparency: 100 },
+    fill: { color: WHITE, transparency: 8 },
   });
   slide.addText(`प्रतिवेदन मिति: ${report.reportDate}`, {
-    x: 1.02,
-    y: 5.34,
+    x: 1.28,
+    y: 4.91,
     w: 6.0,
-    h: 0.35,
-    fontFace: FONT_FACE,
-    fontSize: 11,
-    color: MUTED,
+    h: 0.2,
+    ...FONT_OPTIONS,
+    fontSize: 9,
+    color: INK,
     margin: 0,
   });
-  addFooter(slide, slideNumber, report.reportDate);
+  slide.addText(String(slideNumber), {
+    x: 11.9,
+    y: 6.84,
+    w: 0.8,
+    h: 0.2,
+    ...FONT_OPTIONS,
+    fontSize: 8,
+    color: WHITE,
+    align: 'right',
+    margin: 0,
+  });
 }
 
 function addMetricSlide(
@@ -468,7 +651,7 @@ function addMetricSlide(
   report: DashboardReportDefinition,
   slideNumber: number
 ): void {
-  const slide = deck.addSlide();
+  const slide = deck.addSlide(CONTENT_MASTER);
   addContentHeader(slide, 'मुख्य सूचक तथा Dashboard सारांश', report.filters, slideNumber, report.reportDate);
   const columns = 4;
   const margin = 0.6;
@@ -499,7 +682,7 @@ function addMetricSlide(
       y: y + 0.18,
       w: cardWidth - 0.36,
       h: 0.32,
-      fontFace: FONT_FACE,
+      ...FONT_OPTIONS,
       fontSize: 9,
       color: MUTED,
       fit: 'shrink',
@@ -510,7 +693,7 @@ function addMetricSlide(
       y: y + 0.58,
       w: cardWidth - 0.36,
       h: 0.55,
-      fontFace: FONT_FACE,
+      ...FONT_OPTIONS,
       fontSize: 20,
       bold: true,
       color: NAVY,
@@ -523,7 +706,7 @@ function addMetricSlide(
         y: y + 1.22,
         w: cardWidth - 0.36,
         h: 0.32,
-        fontFace: FONT_FACE,
+        ...FONT_OPTIONS,
         fontSize: 8,
         color: MUTED,
         fit: 'shrink',
@@ -533,14 +716,15 @@ function addMetricSlide(
   });
   assertLayoutBoxes(boxes);
 
-  if (report.insights?.length) {
-    const insightText = report.insights.map((item) => `• ${item}`).join('\n');
+  const visibleInsights = report.insights?.filter((item) => !item.startsWith('नक्सा'));
+  if (visibleInsights?.length) {
+    const insightText = visibleInsights.map((item) => `• ${item}`).join('\n');
     slide.addText(insightText, {
       x: 0.72,
       y: 5.85,
       w: 11.9,
       h: 0.82,
-      fontFace: FONT_FACE,
+      ...FONT_OPTIONS,
       fontSize: 9,
       color: INK,
       fit: 'shrink',
@@ -585,6 +769,7 @@ function addChart(
       valAxisLabelFontFace: FONT_FACE,
       valAxisLabelFontSize: 8,
       valAxisLabelColor: MUTED,
+      lang: 'ne-NP',
       valAxisMinVal: 0,
       valGridLine: { color: GRID, size: 0.5 },
       showSerName: false,
@@ -594,12 +779,23 @@ function addChart(
   );
 }
 
+function styleReportTableRows(rows: readonly (readonly string[])[]) {
+  return rows.map((row, rowIndex) =>
+    row.map((text) => ({
+      text,
+      options: rowIndex === 0
+        ? { bold: true, color: WHITE, fill: { color: BLUE } }
+        : { color: INK, fill: { color: rowIndex % 2 ? WHITE : PALE } },
+    }))
+  );
+}
+
 function addGeographicSlide(
   deck: Presentation,
   report: DashboardReportDefinition,
   slideNumber: number
 ): void {
-  const slide = deck.addSlide();
+  const slide = deck.addSlide(CONTENT_MASTER);
   addContentHeader(
     slide,
     report.geographicTitle || 'भौगोलिक विश्लेषण',
@@ -627,7 +823,7 @@ function addGeographicSlide(
       y: rightBox.y,
       w: rightBox.w,
       h: 0.34,
-      fontFace: FONT_FACE,
+      ...FONT_OPTIONS,
       fontSize: 12,
       bold: true,
       color: NAVY,
@@ -639,7 +835,7 @@ function addGeographicSlide(
         y: rightBox.y + 0.55,
         w: rightBox.w,
         h: 0.75,
-        fontFace: FONT_FACE,
+        ...FONT_OPTIONS,
         fontSize: 10,
         color: MUTED,
         fit: 'shrink',
@@ -654,14 +850,14 @@ function addGeographicSlide(
           item.percent === null ? '—' : `${item.percent.toFixed(1)}%`,
         ]),
       ];
-      slide.addTable(rows.map((row) => row.map((text) => ({ text }))), {
+      slide.addTable(styleReportTableRows(rows), {
         x: rightBox.x,
         y: rightBox.y + 0.48,
         w: rightBox.w,
         h: 4.35,
         colW: [2.4, 0.75, 0.85],
         rowH: 0.34,
-        fontFace: FONT_FACE,
+        ...FONT_OPTIONS,
         fontSize: 8,
         color: INK,
         border: { type: 'solid', color: GRID, pt: 0.4 },
@@ -681,7 +877,7 @@ function addGeographicSlide(
       y: 2.25,
       w: 11.7,
       h: 0.7,
-      fontFace: FONT_FACE,
+      ...FONT_OPTIONS,
       fontSize: 14,
       color: MUTED,
       align: 'center',
@@ -690,13 +886,28 @@ function addGeographicSlide(
   }
 }
 
+function getVisibleSectionNote(note?: string): string | undefined {
+  const cleanNote = note?.replace(/\s+/g, ' ').trim();
+  if (!cleanNote) return undefined;
+
+  const explainsRespondentOrMultipleAnswerPercent =
+    cleanNote.includes('प्रतिशत') &&
+    (
+      cleanNote.includes('उत्तरदाता') ||
+      /बहु[\s-]*उत्तर/.test(cleanNote) ||
+      cleanNote.includes('आधार')
+    );
+  return explainsRespondentOrMultipleAnswerPercent ? undefined : cleanNote;
+}
+
 function addAnalysisSlide(
   deck: Presentation,
   report: DashboardReportDefinition,
   section: ReportAnalysisSection,
   slideNumber: number
 ): void {
-  const slide = deck.addSlide();
+  const slide = deck.addSlide(CONTENT_MASTER);
+  const note = getVisibleSectionNote(section.note);
   const denominator = section.denominatorLabel
     ? `${section.denominatorLabel}: ${section.total}`
     : `कुल उत्तर/गणना: ${section.total}`;
@@ -708,13 +919,13 @@ function addAnalysisSlide(
     report.reportDate
   );
 
-  const contentHeight = section.note ? 4.45 : 5.15;
+  const contentHeight = note ? 4.45 : 5.15;
   const chartBox = { name: 'chart', x: 0.58, y: 1.55, w: 7.55, h: contentHeight };
   const tableBox = { name: 'answer-table', x: 8.45, y: 1.55, w: 4.3, h: contentHeight };
   assertLayoutBoxes([
     chartBox,
     tableBox,
-    ...(section.note ? [{ name: 'analysis-note', x: 8.48, y: 6.15, w: 4.2, h: 0.46 }] : []),
+    ...(note ? [{ name: 'analysis-note', x: 8.48, y: 6.15, w: 4.2, h: 0.46 }] : []),
   ]);
   const hasData = section.options.some((option) => option.count > 0);
   if (hasData) {
@@ -725,7 +936,7 @@ function addAnalysisSlide(
       y: chartBox.y + 1.9,
       w: chartBox.w - 0.7,
       h: 0.65,
-      fontFace: FONT_FACE,
+      ...FONT_OPTIONS,
       fontSize: 13,
       bold: true,
       color: MUTED,
@@ -741,14 +952,14 @@ function addAnalysisSlide(
       option.percent === null ? '—' : `${option.percent.toFixed(1)}%`,
     ]),
   ];
-  slide.addTable(rows.map((row) => row.map((text) => ({ text }))), {
+  slide.addTable(styleReportTableRows(rows), {
     x: tableBox.x,
     y: tableBox.y,
     w: tableBox.w,
     h: Math.min(contentHeight, Math.max(1.25, 0.42 * rows.length)),
     colW: [2.5, 0.85, 0.95],
     rowH: 0.42,
-    fontFace: FONT_FACE,
+    ...FONT_OPTIONS,
     fontSize: 8,
     color: INK,
     border: { type: 'solid', color: GRID, pt: 0.45 },
@@ -756,13 +967,13 @@ function addAnalysisSlide(
     margin: 0.06,
     valign: 'middle',
   });
-  if (section.note) {
-    slide.addText(section.note, {
+  if (note) {
+    slide.addText(note, {
       x: 8.48,
       y: 6.15,
       w: 4.2,
       h: 0.46,
-      fontFace: FONT_FACE,
+      ...FONT_OPTIONS,
       fontSize: 7,
       color: MUTED,
       fit: 'shrink',
@@ -789,18 +1000,18 @@ function addTableSlides(
   const rowsPerSlide = Math.max(1, table.rowsPerSlide || 12);
   for (let start = 0; start < table.rows.length; start += rowsPerSlide) {
     const chunk = table.rows.slice(start, start + rowsPerSlide);
-    const slide = deck.addSlide();
+    const slide = deck.addSlide(CONTENT_MASTER);
     const range = `(${start + 1}–${Math.min(start + chunk.length, table.rows.length)} / ${table.rows.length})`;
     addContentHeader(slide, table.title, `${report.filters} · विवरण ${range}`, slideNumber, report.reportDate);
     const rows = [table.columns, ...chunk];
-    slide.addTable(rows.map((row) => row.map((text) => ({ text }))), {
+    slide.addTable(styleReportTableRows(rows), {
       x: 0.6,
       y: 1.55,
       w: 12.15,
       h: 5.35,
       colW: [...columnWidths],
       rowH: Math.min(0.42, 5.35 / rows.length),
-      fontFace: FONT_FACE,
+      ...FONT_OPTIONS,
       fontSize: table.columns.length > 5 ? 7 : 8,
       color: INK,
       border: { type: 'solid', color: GRID, pt: 0.4 },
@@ -813,54 +1024,28 @@ function addTableSlides(
   return slideNumber;
 }
 
-function addCoverageSlide(
-  deck: Presentation,
-  report: DashboardReportDefinition,
-  coverageResults: readonly OptionCoverageResult[],
-  slideNumber: number
-): void {
-  if (!coverageResults.length) return;
-  const slide = deck.addSlide();
-  addContentHeader(slide, 'विश्लेषण समेटिएको पुष्टि', report.filters, slideNumber, report.reportDate);
-  const rows = [
-    ['Dropdown / Selector', 'उपलब्ध Option', 'समेटिएका Section', 'छुटेका'],
-    ...coverageResults.map((item) => [
-      item.selector,
-      String(item.availableCount),
-      String(item.generatedCount),
-      item.missing.length ? item.missing.join(', ') : '०',
-    ]),
-  ];
-  slide.addTable(rows.map((row) => row.map((text) => ({ text }))), {
-    x: 0.8,
-    y: 1.7,
-    w: 11.7,
-    h: 1.35 + coverageResults.length * 0.52,
-    colW: [5.0, 2.0, 2.7, 2.0],
-    rowH: 0.52,
-    fontFace: FONT_FACE,
-    fontSize: 10,
-    color: INK,
-    border: { type: 'solid', color: GRID, pt: 0.6 },
-    fill: { color: WHITE },
-    margin: 0.08,
-    valign: 'middle',
-  });
-  slide.addText('हरेक उपलब्ध विकल्पका लागि छुट्टै विश्लेषण Section तयार नभए प्रतिवेदन Download हुँदैन।', {
-    x: 0.85,
-    y: 4.1,
-    w: 11.5,
-    h: 0.5,
-    fontFace: FONT_FACE,
-    fontSize: 11,
+function addThankYouSlide(deck: Presentation): void {
+  const slide = deck.addSlide(CONTENT_MASTER);
+  slide.addText('धन्यवाद!', {
+    x: 0,
+    y: 0,
+    w: SLIDE_WIDTH,
+    h: SLIDE_HEIGHT,
+    ...FONT_OPTIONS,
+    fontSize: 40,
     bold: true,
-    color: GREEN,
-    margin: 0,
+    color: NAVY,
+    align: 'center',
+    valign: 'middle',
     fit: 'shrink',
+    margin: 0,
   });
 }
 
-export function createDashboardPptx(report: DashboardReportDefinition): {
+export function createDashboardPptx(
+  report: DashboardReportDefinition,
+  assets: DashboardPptxAssets
+): {
   deck: Presentation;
   slideCount: number;
   coverage: OptionCoverageResult[];
@@ -876,6 +1061,8 @@ export function createDashboardPptx(report: DashboardReportDefinition): {
 
   const deck = new PptxGenJS();
   deck.layout = 'LAYOUT_WIDE';
+  deck.theme = { headFontFace: FONT_FACE, bodyFontFace: FONT_FACE };
+  defineReportMasters(deck, assets);
   deck.author = 'राष्ट्रिय सतर्कता केन्द्र';
   deck.subject = report.title;
   deck.title = report.title;
@@ -897,8 +1084,8 @@ export function createDashboardPptx(report: DashboardReportDefinition): {
   for (const table of report.tables || []) {
     slideNumber = addTableSlides(deck, report, table, slideNumber);
   }
-  addCoverageSlide(deck, report, coverage, slideNumber);
-  if (coverage.length) slideNumber += 1;
+  addThankYouSlide(deck);
+  slideNumber += 1;
   return { deck, slideCount: slideNumber - 1, coverage };
 }
 

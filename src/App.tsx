@@ -107,6 +107,9 @@ const SettingsView = lazy(() =>
 const AuditLogsView = lazy(() =>
   import('./components/AdminAndSettingsView').then((m) => ({ default: m.AuditLogsView }))
 );
+const LegalVerificationView = lazy(() =>
+  import('./components/AdminAndSettingsView').then((m) => ({ default: m.LegalVerificationView }))
+);
 const OfficerWorkloadView = lazy(() =>
   import('./components/OfficerWorkloadView').then((m) => ({ default: m.OfficerWorkloadView }))
 );
@@ -1476,6 +1479,10 @@ export default function App() {
 
           {activeTab === 'audit_logs' && user.role === 'admin' && (
             <AuditLogsView onNotify={notify} />
+          )}
+
+          {activeTab === 'legal_verification' && user.role === 'admin' && (
+            <LegalVerificationView user={user} onNotify={notify} />
           )}
 
           {activeTab === 'settings' && (

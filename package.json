@@ -8,6 +8,12 @@
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",
+    "audit:legal-text": "python scripts/auditLegalTextIntegrity.py",
+    "apply:legal-verifications": "python scripts/applyLegalVerifications.py",
+    "ocr:procurement-act": "python scripts/ocrPublicProcurementAct.py",
+    "parse:procurement-ocr": "python scripts/parsePublicProcurementOcr.py",
+    "repair:procurement-act": "python scripts/repairPublicProcurementActOcr.py",
+    "rebuild:legal-index": "tsx scripts/rebuildLegalIndex.ts",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"
   },

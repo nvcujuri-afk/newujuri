@@ -338,7 +338,7 @@ export function PortalEntry({
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full rounded-lg bg-blue-700 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60"
+                className="app-login-button w-full rounded-lg bg-blue-700 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:opacity-60"
               >
                 {submitting ? 'प्रमाणीकरण हुँदैछ...' : 'लगइन गर्नुहोस्'}
               </button>

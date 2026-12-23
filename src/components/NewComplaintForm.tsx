@@ -11,9 +11,17 @@ import {
   SHAKHA,
   parentMahashakhaForShakha,
 } from '../data/nepalData';
-import { analyzeComplaintWithAi } from '../services/aiService';
+import {
+  analyzeComplaintWithAi,
+  analyzeInstitutionalDecisionsWithAi,
+} from '../services/aiService';
 import { generateComplaintId } from '../services/sheetsApi';
-import type { AiAnalysisResult, Complaint, User } from '../types/nvc';
+import type {
+  AiAnalysisResult,
+  Complaint,
+  InstitutionalDecisionAnalysis,
+  User,
+} from '../types/nvc';
 import { findSimilarComplaints } from '../utils/exportUtils';
 import { formatBSDateDisplay, getCurrentNepaliDate } from '../utils/nepaliCalendar';
 import { NepaliDatePicker } from './ui/Primitives';
@@ -52,7 +60,28 @@ export function NewComplaintForm({
   const [submitting, setSubmitting] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiResult, setAiResult] = useState<AiAnalysisResult | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [institutionalAnalysis, setInstitutionalAnalysis] =
+    useState<InstitutionalDecisionAnalysis | null>(null);
+  const [institutionalError, setInstitutionalError] = useState<string | null>(null);
+  const [expandedInstitutionalId, setExpandedInstitutionalId] = useState<string | null>(null);
+  const [analyzedKey, setAnalyzedKey] = useState<string>('');
   const [listening, setListening] = useState(false);
+
+  const currentAnalysisKey = useMemo(
+    () =>
+      JSON.stringify({
+        description: description.trim(),
+        ministry: ministry.trim(),
+        district: district.trim(),
+        location: location.trim(),
+        accused: accused.trim(),
+        complaintDate: date,
+      }),
+    [description, ministry, district, location, accused, date]
+  );
+
+  const isAiStale = Boolean(aiResult && analyzedKey && analyzedKey !== currentAnalysisKey);
 
   const similarMatches = useMemo(
     () => findSimilarComplaints(description, accused, existingComplaints, 3),
@@ -69,26 +98,69 @@ export function NewComplaintForm({
       onNotify('AI विश्लेषणका लागि कम्तीमा १० अक्षरको उजुरी विवरण लेख्नुहोस्।', 'warning');
       return;
     }
+    if (aiResult && analyzedKey === currentAnalysisKey) {
+      onNotify('यसै व्यहोराको AI विश्लेषण पहिले नै तयार छ। विवरण परिवर्तन भएमा पुनः विश्लेषण हुनेछ।', 'info');
+      return;
+    }
     setAiLoading(true);
+    setAiError(null);
+    setInstitutionalAnalysis(null);
+    setInstitutionalError(null);
     try {
-      const result = await analyzeComplaintWithAi(description);
+      const result = await analyzeComplaintWithAi({
+        description,
+        ministry,
+        district,
+        location,
+        accused,
+        complaintDate: date,
+      });
       setAiResult(result);
+      setAnalyzedKey(currentAnalysisKey);
+      try {
+        const institutional = await analyzeInstitutionalDecisionsWithAi(
+          {
+            description,
+            ministry,
+            district,
+            location,
+            accused,
+            complaintDate: date,
+          },
+          user
+        );
+        setInstitutionalAnalysis(institutional);
+      } catch (error) {
+        setInstitutionalError(
+          error instanceof Error
+            ? error.message
+            : 'पूर्वनिर्णय तुलना उपलब्ध हुन सकेन।'
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI विश्लेषण असफल भयो।';
+      setAiError(msg);
+      onNotify(msg, 'error');
     } finally {
       setAiLoading(false);
     }
   };
 
-  const handleApplyAiSuggestions = () => {
+  const handleApplyAiSuggestions = (decisionOverride?: string) => {
     if (!aiResult) return;
-    if (aiResult.committeeDecision) {
-      setCommitteeDecision(aiResult.committeeDecision);
+    const chosenDecision = decisionOverride || aiResult.committeeDecision;
+    if (chosenDecision) {
+      setCommitteeDecision(chosenDecision);
     }
     if (aiResult.investigationProcedure) {
-      setRemarks((prev) =>
-        prev ? `${prev}\nप्रस्तावित छानविन: ${aiResult.investigationProcedure}` : `प्रस्तावित छानविन: ${aiResult.investigationProcedure}`
-      );
+      const procLine = `प्रस्तावित छानबिन: ${aiResult.investigationProcedure}`;
+      setRemarks((prev) => {
+        if (!prev) return procLine;
+        if (prev.includes(procLine)) return prev;
+        return `${prev}\n${procLine}`;
+      });
     }
-    onNotify('AI सुझाव फारममा लागू गरियो।', 'success');
+    onNotify('AI सुझाव फारममा लागू गरियो (तपाईंले आवश्यकताअनुसार सम्पादन गर्न सक्नुहुन्छ)।', 'success');
   };
 
   const handleVoiceDictation = () => {
@@ -465,13 +537,25 @@ export function NewComplaintForm({
             {aiResult && (
               <button
                 type="button"
-                onClick={handleApplyAiSuggestions}
+                onClick={() => handleApplyAiSuggestions()}
                 className="text-[11px] font-semibold text-blue-700 hover:underline dark:text-blue-400"
               >
                 फारममा लागू गर्नुहोस्
               </button>
             )}
           </div>
+
+          {aiError && (
+            <div className="mt-2 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200">
+              {aiError}
+            </div>
+          )}
+
+          {isAiStale && (
+            <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+              उजुरीको विवरण वा निकाय परिवर्तन भएको छ — अद्यावधिक नतिजाका लागि पुनः <strong>AI कानूनी विश्लेषण</strong> थिच्नुहोस्।
+            </div>
+          )}
 
           {!aiResult ? (
             <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
@@ -480,53 +564,327 @@ export function NewComplaintForm({
             </p>
           ) : (
             <div className="mt-3 space-y-3 text-xs">
-              <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 dark:bg-slate-950">
-                <span>
-                  प्राथमिकता: <strong>{aiResult.priority}</strong>
-                </span>
-                <span>
-                  वर्ग: <strong>{aiResult.classification}</strong>
-                </span>
+              <div className="space-y-1 rounded-lg bg-slate-50 px-3 py-2 dark:bg-slate-950">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <strong>१. प्राथमिकता:</strong>{' '}
+                    <span
+                      className={
+                        aiResult.priority === 'उच्च'
+                          ? 'font-bold text-red-600 dark:text-red-400'
+                          : aiResult.priority === 'मध्यम'
+                          ? 'font-bold text-amber-600 dark:text-amber-400'
+                          : 'font-bold text-emerald-700 dark:text-emerald-400'
+                      }
+                    >
+                      {aiResult.priority}
+                    </span>
+                  </span>
+                  <span>
+                    <strong>२. वर्ग:</strong> <strong>{aiResult.classification}</strong>
+                  </span>
+                </div>
+                {aiResult.secondaryClassification && (
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                    <strong>३. सहायक वर्ग:</strong> {aiResult.secondaryClassification}
+                  </p>
+                )}
+                {aiResult.priorityReason && (
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                    {aiResult.priorityReason}
+                  </p>
+                )}
               </div>
 
               {aiResult.summary && (
                 <div>
-                  <p className="font-semibold text-slate-700 dark:text-slate-300">सारांश</p>
+                  <p className="font-semibold text-slate-700 dark:text-slate-300">
+                    ४. उजुरीको विश्लेषण तथा सारांश
+                  </p>
                   <p className="mt-0.5 text-slate-600 dark:text-slate-400">{aiResult.summary}</p>
                 </div>
               )}
 
-              {aiResult.committeeDecision && (
+              {aiResult.identifiedOffences && aiResult.identifiedOffences.length > 0 && (
                 <div>
                   <p className="font-semibold text-slate-700 dark:text-slate-300">
-                    प्रस्तावित समिति निर्णय
+                    ५. पहिचान भएका सम्भावित कसुर
                   </p>
-                  <p className="mt-0.5 rounded bg-blue-50 p-2 text-blue-950 dark:bg-blue-950/50 dark:text-blue-200">
-                    {aiResult.committeeDecision}
-                  </p>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-slate-600 dark:text-slate-400">
+                    {aiResult.identifiedOffences.map((off, idx) => (
+                      <li key={idx}>{off}</li>
+                    ))}
+                  </ul>
                 </div>
               )}
 
-              {aiResult.suggestedLaws.length > 0 && (
-                <div>
-                  <p className="font-semibold text-slate-700 dark:text-slate-300">
-                    सम्बन्धित ऐन तथा दफाहरू
-                  </p>
+              <div>
+                <p className="font-semibold text-slate-700 dark:text-slate-300">
+                  ६. कानूनी आधार तथा सम्बन्धित दफाहरू
+                </p>
+                {aiResult.suggestedLaws.length > 0 ? (
                   <ul className="mt-1 space-y-1.5">
                     {aiResult.suggestedLaws.map((law, idx) => (
                       <li
                         key={idx}
                         className="rounded border border-slate-200 p-2 dark:border-slate-800"
                       >
-                        <p className="font-semibold text-slate-800 dark:text-slate-200">
-                          {law.name} {law.section ? `(${law.section})` : ''}
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <p className="font-semibold text-slate-800 dark:text-slate-200">
+                            {law.name} {law.section ? `(${law.section})` : ''}
+                          </p>
+                          {law.role && (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                              {law.role}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
                           {law.description}
                         </p>
+                        {law.relevance && (
+                          <p className="mt-0.5 text-[10px] text-blue-700 dark:text-blue-400">
+                            सम्बन्ध: {law.relevance}
+                          </p>
+                        )}
                       </li>
                     ))}
                   </ul>
+                ) : (
+                  <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                    {aiResult.noVerifiedLawMessage ||
+                      'उपलब्ध स्थानीय कानूनी स्रोतबाट सान्दर्भिक दफा पुष्टि हुन सकेन।'}
+                  </p>
+                )}
+              </div>
+
+              {aiResult.requiredDocuments && aiResult.requiredDocuments.length > 0 && (
+                <div>
+                  <p className="font-semibold text-slate-700 dark:text-slate-300">
+                    ७. थप पुष्टि गर्नुपर्ने तथ्य तथा कागजात
+                  </p>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-slate-600 dark:text-slate-400">
+                    {aiResult.requiredDocuments.map((doc, idx) => (
+                      <li key={idx}>{doc}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {aiResult.investigationProcedure && (
+                <div>
+                  <p className="font-semibold text-slate-700 dark:text-slate-300">
+                    ८. छानबिनको उपयुक्त प्रक्रिया
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                    {aiResult.investigationProcedure}
+                  </p>
+                </div>
+              )}
+
+              {aiResult.committeeDecision && (
+                <div>
+                  <p className="font-semibold text-slate-700 dark:text-slate-300">
+                    ९. प्रस्तावित समिति निर्णय
+                  </p>
+                  <p className="mt-0.5 rounded bg-blue-50 p-2 text-blue-950 dark:bg-blue-950/50 dark:text-blue-200">
+                    {aiResult.committeeDecision}
+                  </p>
+                  {aiResult.decisionRationale && (
+                    <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
+                      औचित्य: {aiResult.decisionRationale}
+                    </p>
+                  )}
+                  {aiResult.alternativeDecisions && aiResult.alternativeDecisions.length > 0 && (
+                    <div className="mt-1.5 space-y-1">
+                      <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        वैकल्पिक निर्णयहरू:
+                      </p>
+                      {aiResult.alternativeDecisions.map((alt, idx) => (
+                        <div
+                          key={idx}
+                          className="flex items-start justify-between gap-2 rounded border border-slate-200 px-2 py-1 text-[11px] dark:border-slate-800"
+                        >
+                          <span className="text-slate-600 dark:text-slate-400">{alt}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleApplyAiSuggestions(alt)}
+                            className="shrink-0 font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                          >
+                            लागू
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {aiResult.legalAndProceduralReferences && aiResult.legalAndProceduralReferences.length > 0 && (
+                <div>
+                  <p className="font-semibold text-slate-700 dark:text-slate-300">
+                    १०. कानूनी तथा प्रक्रियागत सन्दर्भ
+                  </p>
+                  <ul className="mt-0.5 list-disc space-y-0.5 pl-4 text-[10px] text-slate-500 dark:text-slate-400">
+                    {aiResult.legalAndProceduralReferences
+                      .filter((reference) => !reference.includes('src/data/nepalData.ts'))
+                      .map((r, idx) => (
+                        <li key={idx}>{r}</li>
+                      ))}
+                  </ul>
+                </div>
+              )}
+
+              {institutionalAnalysis && !isAiStale && (
+                <div>
+                  <p className="font-semibold text-slate-700 dark:text-slate-300">
+                    ११. समान प्रकृतिका पूर्वउजुरी तथा केन्द्रका निर्णयहरू
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
+                    {institutionalAnalysis.summary}
+                  </p>
+
+                  {institutionalAnalysis.varianceWarning && (
+                    <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-2 text-[11px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                      <p className="font-semibold">पूर्वनिर्णयसँगको एकरूपता परीक्षण</p>
+                      <p className="mt-0.5">{institutionalAnalysis.varianceWarning}</p>
+                    </div>
+                  )}
+
+                  {institutionalAnalysis.matches.length === 0 ? (
+                    <p className="mt-2 rounded-lg border border-slate-200 p-2 text-[11px] text-slate-500 dark:border-slate-800">
+                      पर्याप्त समानता भएको पूर्वउजुरी भेटिएन। जसलाई जबरजस्ती समान देखाइँदैन।
+                    </p>
+                  ) : (
+                    <div className="mt-2 space-y-2">
+                      {institutionalAnalysis.matches.map((match) => {
+                        const expanded = expandedInstitutionalId === match.complaintId;
+                        return (
+                          <div
+                            key={match.complaintId}
+                            className="rounded-lg border border-slate-200 p-2 dark:border-slate-800"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                                  उजुरी दर्ता नं. {match.complaintId}
+                                </p>
+                                <p className="text-[10px] text-slate-500">
+                                  दर्ता मिति: {formatBSDateDisplay(match.complaintDate)}
+                                  {match.dateNepali ? ` / ${match.dateNepali}` : ''}
+                                </p>
+                              </div>
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+                                {match.similarityPercent}% समानता
+                              </span>
+                            </div>
+                            <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
+                              {match.summary}
+                            </p>
+                            <p className="mt-1 text-[10px] text-blue-700 dark:text-blue-400">
+                              समानताको आधार: {match.natureMatch} {match.factsMatch}
+                            </p>
+                            <div className="mt-1.5 grid gap-1 text-[10px] text-slate-600 dark:text-slate-400">
+                              <p>
+                                <strong>समितिको निर्णय:</strong>{' '}
+                                {match.committeeDecision || 'अभिलेख उपलब्ध छैन'}
+                              </p>
+                              <p>
+                                <strong>अन्तिम निर्णय:</strong>{' '}
+                                {match.finalDecision ||
+                                  'यस उजुरीको अन्तिम निर्णय अभिलेख उपलब्ध छैन'}
+                              </p>
+                              {match.finalDecisionType && (
+                                <p>
+                                  <strong>निर्णयको प्रकार:</strong> {match.finalDecisionType}
+                                </p>
+                              )}
+                              {match.decisionDate && (
+                                <p>
+                                  <strong>निर्णय मिति:</strong>{' '}
+                                  {formatBSDateDisplay(match.decisionDate)}
+                                </p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedInstitutionalId(expanded ? null : match.complaintId)
+                              }
+                              className="mt-1.5 text-[10px] font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                            >
+                              {expanded ? 'विस्तृत विवरण बन्द गर्नुहोस्' : 'विस्तृत विवरण हेर्नुहोस्'}
+                            </button>
+                            {expanded && (
+                              <div className="mt-2 space-y-1 border-t border-slate-200 pt-2 text-[10px] text-slate-600 dark:border-slate-800 dark:text-slate-400">
+                                {match.matchingLegalSections.length > 0 && (
+                                  <p>
+                                    <strong>सम्बन्धित कानुनी दफा:</strong>{' '}
+                                    {match.matchingLegalSections.join(', ')}
+                                  </p>
+                                )}
+                                {match.investigationDetails && (
+                                  <p>
+                                    <strong>छानबिनको विवरण:</strong> {match.investigationDetails}
+                                  </p>
+                                )}
+                                {match.instructions && (
+                                  <p>
+                                    <strong>निर्देशन:</strong> {match.instructions}
+                                  </p>
+                                )}
+                                {match.remarks && (
+                                  <p>
+                                    <strong>कैफियत:</strong> {match.remarks}
+                                  </p>
+                                )}
+                                <p>
+                                  <strong>शाखा / महाशाखा:</strong>{' '}
+                                  {[match.shakha, match.mahashakha].filter(Boolean).join(' / ') ||
+                                    'उल्लेख नभएको'}
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {institutionalAnalysis.comparison.length > 0 && (
+                    <ul className="mt-2 list-disc space-y-0.5 pl-4 text-[10px] text-slate-500 dark:text-slate-400">
+                      {institutionalAnalysis.comparison.map((item, idx) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                    </ul>
+                  )}
+                  <p className="mt-2 text-[10px] italic text-slate-500 dark:text-slate-400">
+                    {institutionalAnalysis.disclaimer}
+                  </p>
+                </div>
+              )}
+
+              {institutionalError && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                  {institutionalError}
+                </p>
+              )}
+
+              {aiResult.aiConfidence && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-[11px] dark:border-slate-800 dark:bg-slate-950">
+                  <p>
+                    <strong>११. AI विश्वासस्तर:</strong> {aiResult.aiConfidence}
+                  </p>
+                  {aiResult.confidenceReason && (
+                    <p className="mt-0.5 text-slate-600 dark:text-slate-400">
+                      {aiResult.confidenceReason}
+                    </p>
+                  )}
+                  {aiResult.disclaimer && (
+                    <p className="mt-1 text-[10px] italic text-slate-500 dark:text-slate-400">
+                      {aiResult.disclaimer}
+                    </p>
+                  )}
                 </div>
               )}
             </div>

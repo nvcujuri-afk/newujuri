@@ -157,8 +157,8 @@ button {
 
 .monitoring-action-button.monitoring-primary,
 .monitoring-action-button.monitoring-primary:hover:not(:disabled) {
-  border-color: #39A83F;
-  background: #39A83F;
+  border-color: #009933;
+  background: #009933;
   color: #fff;
 }
 
@@ -202,8 +202,8 @@ button {
 
 .dark .monitoring-action-button.monitoring-primary,
 .dark .monitoring-action-button.monitoring-primary:hover:not(:disabled) {
-  border-color: #39A83F;
-  background: #39A83F;
+  border-color: #009933;
+  background: #009933;
   color: #fff;
 }
 
@@ -245,16 +245,12 @@ button {
   color: #F1F5F9;
 }
 
-button[class~="bg-blue-600"],
-button[class~="bg-blue-700"],
-button[class~="bg-blue-800"],
-button[class~="bg-blue-900"],
-button[class~="bg-blue-600"]:hover,
-button[class~="bg-blue-700"]:hover,
-button[class~="bg-blue-800"]:hover,
-button[class~="bg-blue-900"]:hover {
-  border-color: #39A83F;
-  background-color: #39A83F;
+button:not(.app-login-button)[class~="bg-blue-600"],
+button:not(.app-login-button)[class~="bg-blue-700"],
+button:not(.app-login-button)[class~="bg-blue-800"],
+button:not(.app-login-button)[class~="bg-blue-900"] {
+  border-color: #009933;
+  background-color: #009933;
 }
 
 /* Custom subtle scrollbars */

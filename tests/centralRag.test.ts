@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  analyzeComplaintWithCentralRag,
+  createDecisionSuggestion,
+  createDetailedLegalAnalysis,
+  retrieveLegalKnowledge,
+  validateAiSourceConsistency,
+} from '../src/services/centralRag';
+
+test('Central RAG preserves verified legal retrieval and adds temporal metadata', () => {
+  const result = analyzeComplaintWithCentralRag({
+    description:
+      'मालपोत कार्यालयका अधिकृतले जग्गा नामसारी गरिदिने बहानामा सेवाग्राहीसँग पचास हजार रुपैयाँ घुस तथा रिसवत माग गरेकोले छानबिन गरिपाउँ।',
+    complaintDate: '2082-02-10',
+    currentDate: '2082-12-10',
+  });
+
+  assert.equal(result.centralRag.engine, 'nvc-central-rag');
+  assert.equal(result.centralRag.decisionSupportOnly, true);
+  assert.equal(result.centralRag.temporalValidity.status, 'unverified');
+  assert.equal(result.centralRag.temporalValidity.complaintDate, '2082-02-10');
+  assert.equal(result.centralRag.temporalValidity.currentDate, '2082-12-10');
+  assert.ok(result.suggestedLaws.length > 0);
+  assert.ok(result.suggestedLaws.every((law) => law.verified === true));
+  assert.ok(result.suggestedLaws.every((law) => law.sourceRepository === 'legal-knowledge'));
+  assert.ok(result.suggestedLaws.every((law) => Boolean(law.chunkId)));
+});
+
+test('Central RAG chat retrieval returns citation-ready legal sources', () => {
+  const result = retrieveLegalKnowledge(
+    'सार्वजनिक खरिद प्रक्रियामा मिलेमतो भएमा कुन कानुनी व्यवस्था लागू हुन्छ?',
+    { complaintDate: '2082-03-01', currentDate: '2082-12-10' }
+  );
+
+  assert.ok(result.suggestedLaws.length > 0);
+  assert.ok(result.suggestedLaws.some((law) => law.name.includes('सार्वजनिक खरिद')));
+  assert.ok(result.suggestedLaws.every((law) => law.chunkId && law.documentType));
+  assert.deepEqual(result.centralRag.repositories, ['legal-knowledge']);
+});
+
+test('Decision suggestion and detailed analysis use the shared legal repository', () => {
+  const input = {
+    description:
+      'कार्यालय प्रमुख र निर्माण व्यवसायीको मिलेमतोमा एउटै मात्र बोलपत्रदाता छनोट हुने गरी सार्वजनिक खरिद प्रक्रियामा अनियमितता गरेको।',
+    accused: 'कार्यालय प्रमुख र निर्माण व्यवसायी',
+    complaintDate: '2082-03-01',
+    currentDate: '2082-12-10',
+  };
+  const suggestion = createDecisionSuggestion(input);
+  const analysis = createDetailedLegalAnalysis(input);
+
+  assert.equal(suggestion.mode, 'decision-suggestion');
+  assert.equal(analysis.mode, 'legal-analysis');
+  assert.ok(suggestion.recommendedDecision.length > 0);
+  assert.ok(suggestion.evidenceNeeded.length > 0);
+  assert.ok(suggestion.legalBasis.every((law) => law.sourceRepository === 'legal-knowledge'));
+  assert.ok(analysis.legalFindings.length > 0);
+  assert.ok(analysis.legalBasis.every((law) => law.chunkId));
+  assert.equal(suggestion.centralRag.engine, 'nvc-central-rag');
+  assert.equal(analysis.centralRag.engine, 'nvc-central-rag');
+});
+
+test('QA confirms chatbot, suggestion and analysis share the same legal chunks', () => {
+  const result = validateAiSourceConsistency({
+    description:
+      'सार्वजनिक खरिद प्रक्रियामा मिलेमतो भएमा कुन कानुनी व्यवस्था लागू हुन्छ?',
+    complaintDate: '2082-03-01',
+    currentDate: '2082-12-10',
+  });
+
+  assert.equal(result.passed, true);
+  assert.ok(result.sharedChunkIds.length > 0);
+  assert.deepEqual(result.useCases.chatbot, result.useCases.decisionSuggestion);
+  assert.deepEqual(result.useCases.chatbot, result.useCases.legalAnalysis);
+  assert.deepEqual(result.missingByUseCase, {
+    chatbot: [],
+    decisionSuggestion: [],
+    legalAnalysis: [],
+  });
+});

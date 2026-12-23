@@ -58,6 +58,7 @@ import { prepareEmployeeMonitoringDashboardReport } from '../utils/dashboardRepo
 import {
   captureDashboardMap,
   createDashboardPptx,
+  loadDashboardPptxAssets,
   getReportFilename,
   getReportFilterSummary,
   getReportOptionCoverage,
@@ -745,6 +746,7 @@ export function TimeDressMonitoringView({
             : 'हालका फिल्टरमा यस विवरण प्रकारका अभिलेख भेटिएनन्।',
         };
       });
+      const branding = await loadDashboardPptxAssets();
       const generated = createDashboardPptx({
         title: 'समय तथा पोशाक अनुगमन प्रतिवेदन',
         subtitle: 'अनुगमन सूचक, कर्मचारी अपरिपालना तथा भौगोलिक विश्लेषण',
@@ -805,7 +807,7 @@ export function TimeDressMonitoringView({
             })),
           },
         ],
-      });
+      }, branding);
       await generated.deck.writeFile({
         fileName: getReportFilename('NVC_Time_Dress_Monitoring_Report', reportDate),
         compression: true,

@@ -568,6 +568,208 @@ export function AuditLogsView({
   );
 }
 
+interface LegalAuditIssue {
+  line?: number;
+  chunk_id?: string;
+  act_name?: string;
+  section_number?: string;
+  issues: string[];
+  text: string;
+  text_sample: string;
+}
+
+interface LegalAuditReport {
+  status: string;
+  chunks: { issue_count: number; issues: LegalAuditIssue[] };
+  structured: { issue_count: number; issues: LegalAuditIssue[] };
+}
+
+export function LegalVerificationView({
+  user,
+  onNotify,
+}: {
+  user: User;
+  onNotify: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
+}) {
+  const [report, setReport] = useState<LegalAuditReport | null>(null);
+  const [selected, setSelected] = useState<LegalAuditIssue | null>(null);
+  const [reviewer, setReviewer] = useState(user.username);
+  const [correctedText, setCorrectedText] = useState('');
+  const [sourceMatch, setSourceMatch] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    void fetch('/api/legal-verification/audit')
+      .then(async (resp) => {
+        const data = (await resp.json()) as {
+          success?: boolean;
+          report?: LegalAuditReport;
+          error?: string;
+        };
+        if (!resp.ok || !data.success || !data.report) {
+          throw new Error(data.error || 'Audit report unavailable');
+        }
+        setReport(data.report);
+        setSelected(data.report.chunks.issues[0] || null);
+      })
+      .catch((error) => {
+        onNotify(error instanceof Error ? error.message : 'Audit report unavailable', 'error');
+      })
+      .finally(() => setLoading(false));
+  }, [onNotify]);
+
+  useEffect(() => {
+    setCorrectedText(selected?.text || '');
+    setSourceMatch(false);
+  }, [selected]);
+
+  const submit = async (status: 'verified' | 'rejected') => {
+    if (!selected?.chunk_id || !selected.act_name || !reviewer.trim()) {
+      onNotify('प्रमाणीकरणका लागि chunk, ऐन र समीक्षक आवश्यक छ।', 'warning');
+      return;
+    }
+    if (!sourceMatch) {
+      onNotify('मूल PDF र JSON पाठ हातैले मेल खाएको पुष्टि गर्नुहोस्।', 'warning');
+      return;
+    }
+    if (status === 'verified' && !correctedText.trim()) {
+      onNotify('प्रमाणित पाठ आवश्यक छ।', 'warning');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const resp = await fetch('/api/legal-verification/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chunkId: selected.chunk_id,
+          actName: selected.act_name,
+          sectionNumber: selected.section_number,
+          status,
+          reviewer: reviewer.trim(),
+          sourceMatch,
+          correctedText: status === 'verified' ? correctedText : undefined,
+        }),
+      });
+      const data = (await resp.json()) as { success?: boolean; error?: string };
+      if (!resp.ok || !data.success) {
+        throw new Error(data.error || 'Verification failed');
+      }
+      onNotify('कानुनी पाठको समीक्षा सुरक्षित भयो।', 'success');
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Verification failed', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const issues = report?.chunks.issues || [];
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+          कानुनी पाठ PDF / JSON Verification
+        </h2>
+        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          मूल PDF र JSON पाठ हातैले तुलना गर्नुहोस्। LLM वा अनुमानबाट कानुनी पाठ सच्याइँदैन।
+        </p>
+      </div>
+
+      {loading && <p className="text-sm text-slate-500">Audit report लोड हुँदैछ...</p>}
+      {!loading && issues.length === 0 && (
+        <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+          Text integrity audit पास भयो।
+        </p>
+      )}
+
+      {issues.length > 0 && (
+        <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+          <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+            <p className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+              समीक्षा गर्नुपर्ने chunks ({issues.length})
+            </p>
+            <div className="max-h-[620px] space-y-1 overflow-y-auto">
+              {issues.map((issue) => (
+                <button
+                  key={issue.chunk_id}
+                  type="button"
+                  onClick={() => setSelected(issue)}
+                  className={`w-full rounded-lg px-3 py-2 text-left text-xs ${
+                    selected?.chunk_id === issue.chunk_id
+                      ? 'bg-blue-50 text-blue-800 dark:bg-blue-950/40 dark:text-blue-300'
+                      : 'hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span className="block font-semibold">{issue.act_name}</span>
+                  <span className="block text-slate-500">दफा {issue.section_number}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {selected && (
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+              <div className="grid gap-3 md:grid-cols-2">
+                <div>
+                  <p className="mb-2 text-xs font-semibold">Original PDF</p>
+                  <iframe
+                    title="Original legal PDF"
+                    src={`/api/legal-verification/pdf/${encodeURIComponent(selected.act_name || '')}`}
+                    className="h-[520px] w-full rounded-lg border border-slate-200 dark:border-slate-700"
+                  />
+                </div>
+                <div>
+                  <p className="mb-2 text-xs font-semibold">Extracted JSON पाठ</p>
+                  <textarea
+                    value={correctedText}
+                    onChange={(event) => setCorrectedText(event.target.value)}
+                    className="h-[520px] w-full resize-none rounded-lg border border-slate-300 p-3 text-xs leading-relaxed dark:border-slate-700 dark:bg-slate-950"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={sourceMatch}
+                  onChange={(event) => setSourceMatch(event.target.checked)}
+                />
+                मूल PDF र JSON पाठ हातैले मेल खाएको पुष्टि गर्छु।
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  value={reviewer}
+                  onChange={(event) => setReviewer(event.target.value)}
+                  placeholder="समीक्षक"
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                />
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void submit('verified')}
+                  className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  स्रोतसँग मेल खाएमा प्रमाणित
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void submit('rejected')}
+                  className="rounded-lg border border-red-300 px-3 py-2 text-xs text-red-700 disabled:opacity-50"
+                >
+                  अस्वीकार
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ============================================================================
  * 2. Settings View (प्रणाली सेटिङ - Theme & Password Change)
  * ============================================================================ */

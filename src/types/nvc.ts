@@ -376,19 +376,93 @@ export interface AuditLog {
 
 export interface SuggestedLaw {
   name: string;
+  actYear?: string;
   section?: string;
+  subsection?: string;
+  role?: 'प्राथमिक' | 'सहायक' | 'प्रक्रियागत';
   description: string;
+  relevance?: string;
+  verified?: boolean;
+  chunkId?: string;
+  amendmentStatus?: string;
   score?: number;
+  documentType?: string;
+  sourceRepository?: 'legal-knowledge' | 'official-decision' | 'complaint-case';
 }
 
 export interface AiAnalysisResult {
   priority: string;
+  priorityReason?: string;
   classification: string;
+  secondaryClassification?: string;
   summary: string;
+  identifiedOffences?: string[];
   suggestedLaws: SuggestedLaw[];
+  noVerifiedLawMessage?: string;
+  requiredDocuments?: string[];
   committeeDecision: string;
+  alternativeDecisions?: string[];
+  decisionRationale?: string;
   investigationProcedure: string;
-  source?: 'gemini' | 'fallback';
+  legalAndProceduralReferences?: string[];
+  aiConfidence?: 'उच्च' | 'मध्यम' | 'न्यून';
+  confidenceReason?: string;
+  disclaimer?: string;
+  source?: 'ollama-rag' | 'local-rag' | 'fallback';
+  modelUsed?: string;
+  semanticUnderstanding?: {
+    allegedConduct: string;
+    involvedAssetOrAmount: string;
+    accusedRoleLabel: string;
+    legalConcepts: string[];
+  };
+}
+
+export interface InstitutionalDecisionMatch {
+  complaintId: string;
+  complaintDate: string;
+  dateNepali?: string;
+  summary: string;
+  similarityPercent: number;
+  matchedTerms: string[];
+  matchingLegalSections: string[];
+  natureMatch: string;
+  factsMatch: string;
+  committeeDecision?: string;
+  finalDecision?: string;
+  finalDecisionType?: string;
+  decisionDate?: string;
+  remarks?: string;
+  shakha?: string;
+  mahashakha?: string;
+  status?: string;
+  investigationDetails?: string;
+  instructions?: string;
+  decisionUnavailable: boolean;
+  detailAvailable: boolean;
+}
+
+export interface InstitutionalDecisionAnalysis {
+  query: {
+    description: string;
+    accused?: string;
+    ministry?: string;
+    district?: string;
+    location?: string;
+    complaintDate?: string;
+  };
+  matches: InstitutionalDecisionMatch[];
+  summary: string;
+  comparison: string[];
+  varianceWarning?: string;
+  decisionDifferences: string[];
+  disclaimer: string;
+  source: 'official-complaint-record';
+  centralRag: {
+    engine: 'nvc-central-rag';
+    repositories: ['complaint-case'];
+    decisionSupportOnly: true;
+  };
 }
 
 export type FollowUpStatus = 'pending' | 'progress' | 'resolved';
@@ -448,6 +522,7 @@ export type NavTabId =
   | 'reports'
   | 'branch_reports'
   | 'audit_logs'
+  | 'legal_verification'
   | 'notices'
   | 'users'
   | 'settings';

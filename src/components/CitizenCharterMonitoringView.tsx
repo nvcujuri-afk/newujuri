@@ -57,6 +57,7 @@ import { prepareCitizenCharterDashboardReport } from '../utils/dashboardReportDa
 import {
   captureDashboardMap,
   createDashboardPptx,
+  loadDashboardPptxAssets,
   getReportFilename,
   getReportFilterSummary,
   getReportOptionCoverage,
@@ -626,6 +627,7 @@ export function CitizenCharterMonitoringView({
         (sum, item) => sum + item.records.length,
         0
       );
+      const branding = await loadDashboardPptxAssets();
       const generated = createDashboardPptx({
         title: 'नागरिक बडापत्र अनुगमन प्रतिवेदन',
         subtitle: 'कार्यालय सेवा, बडापत्र तथा सुविधा अवस्थाको प्रश्नगत विश्लेषण',
@@ -686,7 +688,7 @@ export function CitizenCharterMonitoringView({
             })),
           },
         ],
-      });
+      }, branding);
       await generated.deck.writeFile({
         fileName: getReportFilename('NVC_Citizen_Charter_Report', reportDate),
         compression: true,

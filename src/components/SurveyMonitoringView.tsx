@@ -62,6 +62,7 @@ import {
 import {
   captureDashboardMap,
   createDashboardPptx,
+  loadDashboardPptxAssets,
   getReportFilterSummary,
   getReportFilename,
   getReportOptionCoverage,
@@ -744,7 +745,6 @@ export function SurveyMonitoringView({
             count: item.count,
             percent: item.percent,
           })),
-          note: 'प्रतिशतको आधार: फिल्टरसँग मिल्ने सर्वेक्षण अभिलेख।',
         },
         {
           key: 'province-survey-counts',
@@ -775,9 +775,6 @@ export function SurveyMonitoringView({
               count: option.count,
               percent: option.percent,
             })),
-            note: analysis.multiple
-              ? `उत्तरदाता ${analysis.respondentCount}; बहु-उत्तरको प्रतिशत चयन गरिएका उत्तरको जम्मा ${analysis.total} मा आधारित छ।`
-              : '',
           };
         }),
       ];
@@ -871,7 +868,8 @@ export function SurveyMonitoringView({
           },
         ],
       };
-      const generated = createDashboardPptx(report);
+      const branding = await loadDashboardPptxAssets();
+      const generated = createDashboardPptx(report, branding);
       await generated.deck.writeFile({
         fileName: getReportFilename('NVC_Survey_Report', reportDate),
         compression: true,

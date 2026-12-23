@@ -17,7 +17,15 @@ import {
   createDashboardPptx,
   getLayoutIssues,
   validateOptionCoverage,
+  type DashboardPptxAssets,
 } from '../src/utils/dashboardPptx';
+
+const testPptxPixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
+const testPptxAssets: DashboardPptxAssets = {
+  coverBackgroundData: testPptxPixel,
+  contentBackgroundData: testPptxPixel,
+  emblemData: testPptxPixel,
+};
 
 test('survey report preserves every analyzer and counts filtered answer data', () => {
   const record = {
@@ -149,7 +157,7 @@ test('PPTX generation rejects missing dropdown analyses and serializes complete 
       availableOptions,
       generatedOptions: availableOptions,
     }],
-  });
+  }, testPptxAssets);
 
   assert.equal(generated.slideCount, 6);
   assert.equal(generated.coverage[0].generatedCount, 2);

@@ -107,6 +107,7 @@ const TAB_TITLES: Record<NavTabId, string> = {
   reports: 'प्रतिवेदनहरू',
   branch_reports: 'शाखा रिपोर्टहरू',
   audit_logs: 'अडिट लग',
+  legal_verification: 'कानुनी पाठ प्रमाणीकरण',
   notices: 'सूचना व्यवस्थापन',
   users: 'प्रयोगकर्ता व्यवस्थापन',
   settings: 'प्रणाली सेटिङ',
@@ -190,9 +191,9 @@ export function DashboardLayout({
           : []),
         { id: 'employee_monitoring', label: 'समय/पोशाक अनुगमन', icon: Clock3 },
         { id: 'citizen_charter', label: 'नागरिक बडापत्र अनुगमन', icon: ClipboardCheck },
+        { id: 'service_survey', label: 'सेवाग्राही सर्वेक्षण', icon: ClipboardList },
         { id: 'followup_tracking', label: 'Follow-up अनुगमन', icon: ListChecks },
         { id: 'instruction_followup', label: 'निर्देशन Follow-up', icon: FileCheck2 },
-        { id: 'service_survey', label: 'सेवाग्राही सर्वेक्षण', icon: ClipboardList },
         { id: 'investigations', label: 'छानविन / अन्वेषण', icon: Search },
       ],
     },
@@ -209,6 +210,15 @@ export function DashboardLayout({
         ...(isAdmin ? [{ id: 'users' as NavTabId, label: 'प्रयोगकर्ताहरू', icon: Users }] : []),
         { id: 'officer_workload', label: 'कार्यबोझ विश्लेषण', icon: BarChart3 },
         ...(isAdmin ? [{ id: 'audit_logs' as NavTabId, label: 'अडिट लग', icon: History }] : []),
+        ...(isAdmin
+          ? [
+              {
+                id: 'legal_verification' as NavTabId,
+                label: 'कानुनी पाठ प्रमाणीकरण',
+                icon: FileCheck2,
+              },
+            ]
+          : []),
         { id: 'settings', label: 'सेटिङ', icon: Settings },
       ],
     },

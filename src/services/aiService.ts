@@ -3,7 +3,12 @@ import {
   normalizeDistrictName,
   suggestLawsFromText,
 } from '../data/nepalData';
-import type { AiAnalysisResult, Complaint } from '../types/nvc';
+import type {
+  AiAnalysisResult,
+  Complaint,
+  InstitutionalDecisionAnalysis,
+  User,
+} from '../types/nvc';
 
 export function localRuleBasedAnalysis(description: string): AiAnalysisResult {
   const lower = description.toLowerCase();
@@ -57,43 +62,269 @@ export function localRuleBasedAnalysis(description: string): AiAnalysisResult {
   };
 }
 
-export async function analyzeComplaintWithAi(description: string): Promise<AiAnalysisResult> {
-  const clean = description.trim();
-  const localLaws = suggestLawsFromText(clean, 5);
-  try {
-    const actsHint = buildActsPromptHint(clean, 10);
-    const resp = await fetch('/api/ai/analyze', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ description: clean, actsHint }),
-    });
-    if (!resp.ok) {
-      return localRuleBasedAnalysis(clean);
-    }
-    const data = (await resp.json()) as Partial<AiAnalysisResult> & { success?: boolean };
-    if (!data.success) {
-      return localRuleBasedAnalysis(clean);
-    }
+export interface ComplaintAnalyzeRequest {
+  description: string;
+  ministry?: string;
+  district?: string;
+  location?: string;
+  accused?: string;
+  complaintDate?: string;
+  currentDate?: string;
+}
 
-    const mergedLaws = [...(data.suggestedLaws || [])];
-    for (const law of localLaws) {
-      if (!mergedLaws.some((m) => m.name === law.name) && mergedLaws.length < 5) {
-        mergedLaws.push(law);
-      }
-    }
+export interface AiCentralRagMetadata {
+  engine: 'nvc-central-rag';
+  repositories: Array<'legal-knowledge' | 'official-decision' | 'complaint-case'>;
+  sourcePriority: string[];
+  temporalValidity: {
+    complaintDate?: string;
+    currentDate: string;
+    status: 'unverified';
+    warning: string;
+  };
+  decisionSupportOnly: true;
+}
 
-    return {
-      priority: data.priority || 'मध्यम',
-      classification: data.classification || 'अन्य',
-      summary: data.summary || '',
-      suggestedLaws: mergedLaws.slice(0, 5),
-      committeeDecision: data.committeeDecision || '',
-      investigationProcedure: data.investigationProcedure || '',
-      source: 'gemini',
-    };
-  } catch {
-    return localRuleBasedAnalysis(clean);
+export interface DecisionSuggestionResult {
+  mode: 'decision-suggestion';
+  summary: string;
+  recommendedDecision: string;
+  alternativeDecisions: string[];
+  legalBasis: AiAnalysisResult['suggestedLaws'];
+  evidenceNeeded: string[];
+  furtherInvestigation: string;
+  authorityDecision: string;
+  disclaimer: string;
+  centralRag: AiCentralRagMetadata;
+}
+
+export interface DetailedLegalAnalysisResult {
+  mode: 'legal-analysis';
+  classification: string;
+  priority: string;
+  priorityReason?: string;
+  legalFindings: string[];
+  evidenceAssessment: {
+    confidence?: 'उच्च' | 'मध्यम' | 'न्यून';
+    confidenceReason?: string;
+    requiredDocuments: string[];
+  };
+  legalBasis: AiAnalysisResult['suggestedLaws'];
+  decisionOptions: {
+    recommended: string;
+    alternatives: string[];
+    rationale?: string;
+  };
+  furtherInvestigation: string;
+  authorityDecision: string;
+  disclaimer: string;
+  centralRag: AiCentralRagMetadata;
+}
+
+export interface AiSourceQaResult {
+  query: string;
+  passed: boolean;
+  sharedChunkIds: string[];
+  useCases: {
+    chatbot: string[];
+    decisionSuggestion: string[];
+    legalAnalysis: string[];
+  };
+  missingByUseCase: {
+    chatbot: string[];
+    decisionSuggestion: string[];
+    legalAnalysis: string[];
+  };
+  warning?: string;
+}
+
+export class ApiResponseError extends Error {
+  constructor(
+    message: string,
+    public readonly code = 'INVALID_API_RESPONSE'
+  ) {
+    super(message);
   }
+}
+
+export async function parseApiResponse<T>(resp: Response): Promise<T> {
+  const contentType = resp.headers.get('content-type') || '';
+  const text = await resp.text();
+  const trimmed = text.trim();
+
+  if (
+    !contentType.toLowerCase().includes('application/json') ||
+    trimmed.startsWith('<') ||
+    !trimmed
+  ) {
+    throw new ApiResponseError(
+      resp.status === 401 || resp.status === 403
+        ? 'API सत्र समाप्त भएको वा पहुँच अनुमति छैन।'
+        : 'API ले JSON को सट्टा HTML वा खाली Response फर्कायो।',
+      resp.status === 401 || resp.status === 403
+        ? 'SESSION_EXPIRED'
+        : 'INVALID_API_RESPONSE'
+    );
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new ApiResponseError(
+      'API Response वैध JSON होइन।',
+      'INVALID_JSON'
+    );
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    throw new ApiResponseError(
+      'API Response को संरचना मिलेन।',
+      'INVALID_API_RESPONSE'
+    );
+  }
+
+  const envelope = parsed as {
+    success?: boolean;
+    data?: unknown;
+    error?: string | { code?: string; message?: string };
+  };
+  if (envelope.success === false) {
+    const errorMessage =
+      typeof envelope.error === 'string'
+        ? envelope.error
+        : envelope.error?.message || 'API अनुरोध असफल भयो।';
+    throw new ApiResponseError(
+      errorMessage,
+      typeof envelope.error === 'object'
+        ? envelope.error.code || 'API_ERROR'
+        : 'API_ERROR'
+    );
+  }
+  if (!resp.ok) {
+    throw new ApiResponseError(
+      'API अनुरोध असफल भयो।',
+      `HTTP_${resp.status}`
+    );
+  }
+  if (Object.prototype.hasOwnProperty.call(envelope, 'data')) {
+    return envelope.data as T;
+  }
+  return parsed as T;
+}
+
+export async function analyzeComplaintWithAi(
+  input: string | ComplaintAnalyzeRequest
+): Promise<AiAnalysisResult> {
+  const payload: ComplaintAnalyzeRequest =
+    typeof input === 'string'
+      ? { description: input.trim() }
+      : {
+          description: input.description.trim(),
+          ministry: input.ministry?.trim() || undefined,
+          district: input.district?.trim() || undefined,
+          location: input.location?.trim() || undefined,
+          accused: input.accused?.trim() || undefined,
+          complaintDate: input.complaintDate?.trim() || undefined,
+          currentDate: input.currentDate?.trim() || undefined,
+        };
+
+  const resp = await fetch('/api/ai/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  if (!resp.ok) {
+    let errMsg = 'AI विश्लेषण सेवामा त्रुटि देखियो।';
+    try {
+      const errData = (await resp.json()) as { error?: string };
+      if (errData.error) errMsg = errData.error;
+    } catch {
+      // ignore json parse error
+    }
+
+    throw new Error(errMsg);
+  }
+
+  const data = (await parseApiResponse<Partial<AiAnalysisResult> & {
+    success?: boolean;
+    error?: string;
+  }>(resp));
+  if (!data.success) {
+    throw new Error(data.error || 'AI विश्लेषण सफल हुन सकेन।');
+  }
+
+  return {
+    priority: data.priority || 'मध्यम',
+    priorityReason: data.priorityReason,
+    classification: data.classification || 'अन्य',
+    secondaryClassification: data.secondaryClassification,
+    summary: data.summary || '',
+    identifiedOffences: Array.isArray(data.identifiedOffences) ? data.identifiedOffences : [],
+    suggestedLaws: Array.isArray(data.suggestedLaws) ? data.suggestedLaws : [],
+    noVerifiedLawMessage: data.noVerifiedLawMessage,
+    requiredDocuments: Array.isArray(data.requiredDocuments) ? data.requiredDocuments : [],
+    committeeDecision: data.committeeDecision || '',
+    alternativeDecisions: Array.isArray(data.alternativeDecisions) ? data.alternativeDecisions : [],
+    decisionRationale: data.decisionRationale,
+    investigationProcedure: data.investigationProcedure || '',
+    legalAndProceduralReferences: Array.isArray(data.legalAndProceduralReferences)
+      ? data.legalAndProceduralReferences
+      : [],
+    aiConfidence: data.aiConfidence,
+    confidenceReason: data.confidenceReason,
+    disclaimer: data.disclaimer,
+    source: data.source || 'local-rag',
+    modelUsed: data.modelUsed,
+    semanticUnderstanding: data.semanticUnderstanding,
+  };
+}
+
+async function postAiJson<T>(
+  endpoint: string,
+  payload: object
+): Promise<T> {
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return parseApiResponse<T>(resp);
+}
+
+export async function analyzeInstitutionalDecisionsWithAi(
+  query: ComplaintAnalyzeRequest,
+  user: User,
+  complaints?: Complaint[]
+): Promise<InstitutionalDecisionAnalysis> {
+  return postAiJson<InstitutionalDecisionAnalysis>(
+    '/api/ai/institutional-decisions',
+    {
+      query,
+      user,
+      ...(complaints && complaints.length > 0 ? { complaints } : {}),
+    }
+  );
+}
+
+export async function suggestDecisionWithAi(
+  input: ComplaintAnalyzeRequest
+): Promise<DecisionSuggestionResult> {
+  return postAiJson<DecisionSuggestionResult>('/api/ai/suggest', input);
+}
+
+export async function analyzeLegalCaseWithAi(
+  input: ComplaintAnalyzeRequest
+): Promise<DetailedLegalAnalysisResult> {
+  return postAiJson<DetailedLegalAnalysisResult>('/api/ai/legal-analysis', input);
+}
+
+export async function validateAiSourceConsistency(
+  input: ComplaintAnalyzeRequest
+): Promise<AiSourceQaResult> {
+  const data = await postAiJson<{ qa: AiSourceQaResult }>('/api/ai/qa', input);
+  return data.qa;
 }
 
 export async function chatWithNvcAssistant(
@@ -107,7 +338,11 @@ export async function chatWithNvcAssistant(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message, contextSummary, history }),
     });
-    const data = (await resp.json()) as { success?: boolean; reply?: string; error?: string };
+    const data = (await parseApiResponse<{
+      success?: boolean;
+      reply?: string;
+      error?: string;
+    }>(resp));
     if (resp.ok && data.success && data.reply) {
       return { reply: data.reply, ok: true };
     }
