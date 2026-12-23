@@ -1,13 +1,10 @@
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import type { AiAnalysisResult, SuggestedLaw } from '../types/nvc';
+import { LEGAL_DATA_DIR } from './dataPaths';
 import { recommendProcedureAndDecision } from './procedureRag';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const ROOT = path.resolve(__dirname, '..', '..');
-const DATA_DIR = path.join(ROOT, 'nepal_laws_local_ai');
+const DATA_DIR = LEGAL_DATA_DIR;
 const CHUNKS_PATH = path.join(DATA_DIR, 'laws_chunks.jsonl');
 const INDEX_PATH = path.join(DATA_DIR, 'legal_index.json');
 const EXPECTED_INDEX_VERSION = '2.0.0';

@@ -1,17 +1,14 @@
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import type { AiAnalysisResult, SuggestedLaw } from '../types/nvc';
+import { LEGAL_DATA_DIR } from './dataPaths';
 import {
   analyzeComplaintWithLocalRag,
   getLegalRagStats,
   type ComplaintAnalysisInput,
 } from './legalRag';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const ROOT = path.resolve(__dirname, '..', '..');
-const FEEDBACK_PATH = path.join(ROOT, 'nepal_laws_local_ai', 'quality_feedback.jsonl');
+const FEEDBACK_PATH = path.join(LEGAL_DATA_DIR, 'quality_feedback.jsonl');
 
 export type RagRepositoryKind =
   | 'legal-knowledge'

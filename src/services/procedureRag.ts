@@ -1,11 +1,8 @@
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { LEGAL_DATA_DIR } from './dataPaths';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const ROOT = path.resolve(__dirname, '..', '..');
-const PROCEDURES_PATH = path.join(ROOT, 'nepal_laws_local_ai', 'nvc_procedures.json');
+const PROCEDURES_PATH = path.join(LEGAL_DATA_DIR, 'nvc_procedures.json');
 
 export interface ProcedureRule {
   id: string;
