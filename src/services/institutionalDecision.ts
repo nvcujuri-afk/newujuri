@@ -1,13 +1,15 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import type { Complaint, User } from '../types/nvc';
 import { analyzeComplaintWithCentralRag } from './centralRag';
+import { LEGAL_DATA_DIR } from './dataPaths';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const ROOT = path.resolve(__dirname, '..', '..');
-const AUDIT_PATH = path.join(ROOT, 'nepal_laws_local_ai', 'institutional_retrieval_audit.jsonl');
+const AUDIT_PATH =
+  process.env.NVC_AUDIT_PATH?.trim() ||
+  (process.env.NETLIFY
+    ? path.join(os.tmpdir(), 'institutional_retrieval_audit.jsonl')
+    : path.join(LEGAL_DATA_DIR, 'institutional_retrieval_audit.jsonl'));
 
 export interface InstitutionalDecisionQuery {
   description: string;

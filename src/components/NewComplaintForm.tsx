@@ -462,7 +462,7 @@ export function NewComplaintForm({
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium">कैफियत / छानबिन निर्देश</label>
+          <label className="mb-1 block text-xs font-medium">कैफियत / छानबिन निर्देशन</label>
           <textarea
             rows={2}
             value={remarks}

@@ -29,6 +29,17 @@ import {
   normalizeEmployeeMonitoringDate,
   normalizeEmployeeMonitoringTime,
 } from '../utils/employeeMonitoringDate';
+import {
+  formatComplaintFromSheet,
+  normalizeSourceCode,
+  normalizeStatusCode,
+} from './complaintSheetMapper';
+
+export {
+  formatComplaintFromSheet,
+  normalizeSourceCode,
+  normalizeStatusCode,
+} from './complaintSheetMapper';
 
 export const SHEETS_CONFIG = {
   WEB_APP_URL:
@@ -94,25 +105,6 @@ function makeAccessor(row: Record<string, unknown>) {
     }
     return '';
   };
-}
-
-export function normalizeStatusCode(raw?: string | null): ComplaintStatus {
-  const s = String(raw || '').trim().toLowerCase();
-  if (!s) return 'pending';
-  if (s === 'resolved' || s === 'closed' || /फर्छ्यौट|फछ्र्यौट|फछर्यौट/.test(s)) return 'resolved';
-  if (s === 'progress' || s === 'in progress' || s === 'chalu' || /चालु|चालू/.test(s)) return 'progress';
-  return 'pending';
-}
-
-export function normalizeSourceCode(raw?: string | null): string {
-  const s = String(raw || '').trim().toLowerCase();
-  if (!s || s === 'internal' || s === 'आन्तरिक' || s === 'आन्तरीक') return 'internal';
-  if (s.includes('hello') || s.includes('हेलो') || s.includes('हेल्लो')) return 'hello_sarkar';
-  if (s.includes('hotline') || s.includes('हटलाइन')) return 'hotline';
-  if (s.includes('online') || s.includes('अनलाइन')) return 'online';
-  if (s.includes('letter') || s.includes('पत्र')) return 'letter';
-  if (s.includes('email') || s.includes('इमेल')) return 'email';
-  return raw ? String(raw).trim() : 'internal';
 }
 
 export async function getFromGoogleSheets<T = unknown>(
@@ -218,71 +210,6 @@ export async function postToGoogleSheets<T = unknown>(
     clearTimeout(timer);
     return { success: false, message: err instanceof Error ? err.message : 'Network error' };
   }
-}
-
-export function formatComplaintFromSheet(raw: Record<string, unknown>): Complaint | null {
-  const get = makeAccessor(raw);
-  const id = get('id', 'complaintId', 'उजुरी दर्ता नं', 'शिकायत नं', 'Complaint ID');
-  if (!id) return null;
-
-  const shakha = canonicalShakha(
-    get('shakha', 'shakhaName', 'assignedShakha', 'सम्बन्धित शाखा', 'शाखा', 'Branch', 'Entry Branch')
-  );
-  const mahashakha =
-    canonicalMahashakha(get('mahashakha', 'mahashakhaName', 'महाशाखा')) ||
-    parentMahashakhaForShakha(shakha);
-
-  const rawDate = get('date', 'दर्ता मिति', 'मिति');
-  const districtRaw = get('district', 'जिल्ला');
-
-  return {
-    id,
-    date: normalizeDateToBSISO(rawDate) || rawDate,
-    dateNepali: get('dateNepali', 'nepaliDate', 'दर्ता मिति नेपाली', 'नेपाली मिति'),
-    complainant: get('complainant', 'complainantName', 'उजुरीकर्ताको नाम', 'उजुरकर्ता'),
-    accused: get('accused', 'accusedName', 'विपक्षी'),
-    description: get('description', 'complaintDescription', 'उजुरीको संक्षिप्त विवरण', 'विवरण'),
-    shakha,
-    mahashakha,
-    status: normalizeStatusCode(get('status', 'स्थिति')),
-    statusRaw: get('status', 'स्थिति'),
-    committeeDecision: get('committeeDecision', 'proposedDecision', 'समितिको निर्णय', 'प्रस्तावित निर्णय'),
-    decision: get('decision', 'अन्तिम निर्णय', 'निर्णय'),
-    decisionDate: normalizeDateToBSISO(get('decisionDate', 'निर्णय मिति')),
-    finalDecision: normalizeFinalDecisionType(get('finalDecision', 'अन्तिम निर्णयको प्रकार')),
-    remarks: get('remarks', 'कैफियत'),
-    sourceRaw: get('source', 'उजुरीको माध्यम'),
-    source: normalizeSourceCode(get('source', 'उजुरीको माध्यम') || 'internal'),
-    assignedShakha: canonicalShakha(get('assignedShakha', 'shakha', 'शाखामा पठाएको', 'सम्बन्धित शाखा')),
-    assignedDate: normalizeDateToBSISO(get('assignedDate', 'शाखामा पठाएको मिति')),
-    instructions: get('instructions', 'निर्देशन'),
-    investigationDetails: get('investigationDetails', 'छानबिनको विवरण'),
-    correspondenceDate: normalizeDateToBSISO(get('correspondenceDate', 'पत्राचार मिति')),
-    implementationReceivedDate: normalizeDateToBSISO(
-      get('implementationReceivedDate', 'कार्यान्वयनको जानकारी प्राप्त मिति')
-    ),
-    province: normalizeProvinceName(get('province', 'प्रदेश')),
-    district: normalizeDistrictName(districtRaw) || districtRaw,
-    location: get('location', 'स्थानीय तह', 'localLevel'),
-    ward: get('ward', 'वडा'),
-    ministry: get('ministry', 'मन्त्रालय/निकाय', 'organization', 'निकाय'),
-    createdBy: get('createdBy', 'सिर्जना गर्ने'),
-    assignedTo: get('assignedTo', 'assigned_to', 'जिम्मेवारी प्राप्त अधिकृत'),
-    assignedBy: get('assignedBy', 'assigned_by', 'जिम्मेवारी दिने अधिकृत'),
-    assignedAt: normalizeDateToBSISO(get('assignedAt', 'assigned_at', 'जिम्मेवारी मिति')),
-    assignmentStatus: (get('assignmentStatus', 'assignment_status', 'जिम्मेवारी अवस्था') || 'active') as Complaint['assignmentStatus'],
-    complexityLevel: (get('complexityLevel', 'complexity_level', 'जटिलता') || 'low') as Complaint['complexityLevel'],
-    complexityWeight: Number(get('complexityWeight', 'complexity_weight') || 1),
-    deadline: normalizeDateToBSISO(get('deadline', 'timeLimit', 'समयसीमा')),
-    disposedAt: normalizeDateToBSISO(get('disposedAt', 'disposed_at', 'फर्छ्यौट मिति')),
-    reassignmentReason: get('reassignmentReason', 'reassignment_reason', 'हस्तान्तरण कारण'),
-    externalDependency: get('externalDependency', 'external_dependency') as Complaint['externalDependency'],
-    createdAt: get('createdAt', 'सिर्जना मिति', 'entryDate', 'Entry Date'),
-    updatedBy: get('updatedBy', 'अपडेट गर्ने'),
-    updatedAt: get('updatedAt', 'अपडेट मिति'),
-    entryDate: get('entryDate', 'Entry Date', 'createdAt', 'सिर्जना मिति'),
-    syncedToSheets: true,
-  };
 }
 
 export function formatOnlineComplaintFromSheet(raw: Record<string, unknown>): OnlineComplaint | null {

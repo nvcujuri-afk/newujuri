@@ -21,6 +21,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/ai/institutional-decisions"
+  to = "/.netlify/functions/ai-institutional-decisions"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200
