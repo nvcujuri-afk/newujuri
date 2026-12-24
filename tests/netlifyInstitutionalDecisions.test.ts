@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { handler } from '../netlify/functions/ai-institutional-decisions';
 import {
   formatComplaintFromSheet,
   getFromGoogleSheets,
@@ -10,9 +10,13 @@ import {
 } from '../src/services/sheetsApi';
 import type { Complaint } from '../src/types/nvc';
 
-const AUDIT_PATH = path.resolve(
-  'nepal_laws_local_ai',
-  'institutional_retrieval_audit.jsonl'
+const AUDIT_PATH = path.join(
+  os.tmpdir(),
+  `newujuri-institutional-retrieval-${process.pid}.jsonl`
+);
+process.env.NVC_AUDIT_PATH = AUDIT_PATH;
+const { handler } = await import(
+  '../netlify/functions/ai-institutional-decisions'
 );
 
 test.after(() => {
@@ -100,6 +104,40 @@ test('Netlify institutional decisions function rejects missing session', async (
   };
   assert.equal(parsed.success, false);
   assert.equal(parsed.error?.code, 'SESSION_EXPIRED');
+});
+
+test('Netlify institutional function returns JSON for an invalid Sheets response', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response('<html>login required</html>');
+  try {
+    const response = await handler({
+      httpMethod: 'POST',
+      body: JSON.stringify({
+        query: {
+          description: 'A valid complaint description.',
+        },
+        user: {
+          id: 'admin',
+          username: 'admin',
+          name: 'Admin',
+          role: 'admin',
+          sessionToken: 'test-session-token',
+        },
+      }),
+    });
+
+    assert.equal(response.statusCode, 503);
+    assert.match(response.headers['Content-Type'], /application\/json/i);
+    const parsed = JSON.parse(response.body) as {
+      success?: boolean;
+      error?: { code?: string; requestId?: string };
+    };
+    assert.equal(parsed.success, false);
+    assert.equal(parsed.error?.code, 'SOURCE_INVALID_RESPONSE');
+    assert.ok(parsed.error?.requestId);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test(

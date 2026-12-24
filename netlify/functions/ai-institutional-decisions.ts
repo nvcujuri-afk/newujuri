@@ -2,6 +2,7 @@ import {
   analyzeInstitutionalDecisions,
 } from '../../src/services/institutionalDecision';
 import {
+  OfficialComplaintSourceError,
   fetchOfficialComplaints,
 } from '../../src/services/officialComplaintSource';
 import type {
@@ -47,6 +48,21 @@ function jsonResponse(
   };
 }
 
+function logStage(
+  requestId: string,
+  stage: string,
+  startedAt: number,
+  details: Record<string, number | string | boolean> = {}
+): void {
+  console.info(JSON.stringify({
+    service: 'ai-institutional-decisions',
+    requestId,
+    stage,
+    elapsedMs: Date.now() - startedAt,
+    ...details,
+  }));
+}
+
 export async function handler(
   event: NetlifyEvent
 ): Promise<NetlifyResponse> {
@@ -64,7 +80,10 @@ export async function handler(
     });
   }
 
+  const startedAt = Date.now();
   const requestId = crypto.randomUUID();
+  let currentStage = 'REQUEST_VALIDATION';
+  logStage(requestId, 'REQUEST_RECEIVED', startedAt);
   try {
     const parsed = JSON.parse(event.body || '{}') as InstitutionalRequest;
     const description =
@@ -100,6 +119,7 @@ export async function handler(
       });
     }
 
+    currentStage = 'COMPLAINTS_FETCH';
     let complaints: Complaint[];
     if (Array.isArray(parsed.complaints) && parsed.complaints.length > 0) {
       complaints = parsed.complaints as Complaint[];
@@ -117,9 +137,20 @@ export async function handler(
           },
         });
       }
+      logStage(requestId, 'COMPLAINTS_FETCH_STARTED', startedAt, {
+        source: 'google-sheets',
+      });
       complaints = await fetchOfficialComplaints(sessionToken);
+      logStage(requestId, 'COMPLAINTS_FETCH_COMPLETED', startedAt, {
+        source: 'google-sheets',
+        recordCount: complaints.length,
+      });
     }
 
+    currentStage = 'INSTITUTIONAL_RETRIEVAL';
+    logStage(requestId, 'RETRIEVAL_STARTED', startedAt, {
+      recordCount: complaints.length,
+    });
     const analysis = analyzeInstitutionalDecisions(
       {
         description,
@@ -148,22 +179,41 @@ export async function handler(
       user as User
     );
 
+    logStage(requestId, 'RETRIEVAL_COMPLETED', startedAt, {
+      matchCount: analysis.matches.length,
+    });
+    logStage(requestId, 'RESPONSE_SENT', startedAt, { statusCode: 200 });
     return jsonResponse(200, {
       success: true,
       data: analysis,
       error: null,
     });
   } catch (error) {
-    console.error(
-      `[ai-institutional-decisions][${requestId}] retrieval failed`,
-      error
-    );
-    return jsonResponse(500, {
+    const sourceError =
+      error instanceof OfficialComplaintSourceError ? error : null;
+    const errorCode = sourceError?.code || 'COMPLAINT_RETRIEVAL_FAILED';
+    const statusCode = sourceError
+      ? sourceError.code === 'SOURCE_TIMEOUT' ? 504 : 503
+      : 500;
+    console.error(JSON.stringify({
+      service: 'ai-institutional-decisions',
+      requestId,
+      stage: 'REQUEST_FAILED',
+      failedStage: currentStage,
+      elapsedMs: Date.now() - startedAt,
+      errorCode,
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+    }));
+    return jsonResponse(statusCode, {
       success: false,
       data: null,
       error: {
-        code: 'COMPLAINT_RETRIEVAL_FAILED',
-        message: 'समान प्रकृतिका पुराना उजुरी खोज्न सकिएन।',
+        code: errorCode,
+        message: sourceError?.code === 'SOURCE_TIMEOUT'
+          ? 'उजुरी स्रोतबाट समयमै जवाफ प्राप्त भएन।'
+          : sourceError
+            ? 'उजुरी स्रोतबाट मान्य अभिलेख प्राप्त भएन।'
+            : 'समान प्रकृतिका पुराना उजुरी खोज्न सकिएन।',
         requestId,
       },
     });

@@ -10,6 +10,25 @@ const SHEETS_API_KEY =
   process.env.VITE_GOOGLE_SHEETS_API_KEY?.trim() ||
   'nvc2026secretkey';
 
+const SHEETS_FETCH_TIMEOUT_MS = 18_000;
+
+export type OfficialComplaintSourceErrorCode =
+  | 'SOURCE_TIMEOUT'
+  | 'SOURCE_HTTP_ERROR'
+  | 'SOURCE_INVALID_RESPONSE'
+  | 'SOURCE_INVALID_JSON'
+  | 'SOURCE_NO_DATA_ARRAY';
+
+export class OfficialComplaintSourceError extends Error {
+  constructor(
+    readonly code: OfficialComplaintSourceErrorCode,
+    message: string
+  ) {
+    super(message);
+    this.name = 'OfficialComplaintSourceError';
+  }
+}
+
 export async function fetchOfficialComplaints(
   sessionToken: string
 ): Promise<Complaint[]> {
@@ -19,38 +38,71 @@ export async function fetchOfficialComplaints(
   url.searchParams.set('authToken', sessionToken);
   url.searchParams.set('t', String(Date.now()));
 
-  const resp = await fetch(url, {
-    method: 'GET',
-    cache: 'no-store',
-  });
-  const text = await resp.text();
-  const trimmed = text.trim();
-  if (!resp.ok) {
-    throw new Error(`Google Sheets HTTP ${resp.status}`);
-  }
-  if (!trimmed || trimmed.startsWith('<')) {
-    throw new Error('Google Sheets returned HTML or an empty response');
-  }
-
-  let parsed: unknown;
+  const controller = new AbortController();
+  const timeout = setTimeout(
+    () => controller.abort(),
+    SHEETS_FETCH_TIMEOUT_MS
+  );
   try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    throw new Error('Google Sheets returned invalid JSON');
-  }
+    const resp = await fetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    const text = await resp.text();
+    const trimmed = text.trim();
+    if (!resp.ok) {
+      throw new OfficialComplaintSourceError(
+        'SOURCE_HTTP_ERROR',
+        `Google Sheets HTTP ${resp.status}`
+      );
+    }
+    if (!trimmed || trimmed.startsWith('<')) {
+      throw new OfficialComplaintSourceError(
+        'SOURCE_INVALID_RESPONSE',
+        'Google Sheets returned HTML or an empty response'
+      );
+    }
 
-  const rawRows =
-    Array.isArray(parsed)
-      ? parsed
-      : parsed && typeof parsed === 'object' && Array.isArray((parsed as { data?: unknown }).data)
-        ? (parsed as { data: unknown[] }).data
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      throw new OfficialComplaintSourceError(
+        'SOURCE_INVALID_JSON',
+        'Google Sheets returned invalid JSON'
+      );
+    }
+
+    const responseData =
+      parsed && typeof parsed === 'object'
+        ? parsed as Record<string, unknown>
         : null;
-  if (!rawRows) {
-    throw new Error('Google Sheets complaint response has no data array');
-  }
+    const rawRows = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(responseData?.data)
+        ? responseData.data
+        : null;
+    if (!rawRows) {
+      throw new OfficialComplaintSourceError(
+        'SOURCE_NO_DATA_ARRAY',
+        'Google Sheets complaint response has no data array'
+      );
+    }
 
-  return rawRows
-    .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === 'object')
-    .map(formatComplaintFromSheet)
-    .filter((complaint): complaint is Complaint => Boolean(complaint));
+    return rawRows
+      .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === 'object')
+      .map(formatComplaintFromSheet)
+      .filter((complaint): complaint is Complaint => Boolean(complaint));
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new OfficialComplaintSourceError(
+        'SOURCE_TIMEOUT',
+        'Google Sheets request timed out'
+      );
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
 }

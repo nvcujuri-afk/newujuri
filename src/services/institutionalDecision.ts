@@ -4,6 +4,9 @@ import path from 'path';
 import type { Complaint, User } from '../types/nvc';
 import { analyzeComplaintWithCentralRag } from './centralRag';
 import { LEGAL_DATA_DIR } from './dataPaths';
+import { assessOffenceAndRisk, understandComplaint } from './legalRag';
+
+const MAX_LEGAL_RERANK_CANDIDATES = 120;
 
 const AUDIT_PATH =
   process.env.NVC_AUDIT_PATH?.trim() ||
@@ -221,8 +224,77 @@ export function analyzeInstitutionalDecisions(
   const queryLawKeys = new Set(
     queryResult.suggestedLaws.map(legalSectionKey)
   );
-  const matches = allowedComplaints
+  const preliminaryCandidates = allowedComplaints
     .map((complaint) => {
+      const complaintInput = {
+        description: complaint.description,
+        accused: complaint.accused,
+        ministry: complaint.ministry,
+        district: complaint.district,
+        location: complaint.location,
+      };
+      const understanding = understandComplaint(complaintInput);
+      const classification = assessOffenceAndRisk(
+        complaintInput,
+        understanding
+      ).primaryCategory;
+      const match = buildMatch(
+        query,
+        new Set(),
+        complaint,
+        new Set(),
+        queryResult.classification,
+        classification
+      );
+      return match || classification === queryResult.classification
+        ? { complaint, match }
+        : null;
+    })
+    .filter(
+      (
+        candidate
+      ): candidate is {
+        complaint: Complaint;
+        match: InstitutionalDecisionMatch | null;
+      } => Boolean(candidate)
+    );
+  const factMatches = preliminaryCandidates
+    .filter(
+      (
+        candidate
+      ): candidate is {
+        complaint: Complaint;
+        match: InstitutionalDecisionMatch;
+      } => Boolean(candidate.match)
+    )
+    .sort((a, b) => b.match.similarityPercent - a.match.similarityPercent);
+  const legalOnlyCandidates = preliminaryCandidates.filter(
+    (candidate) => !candidate.match
+  );
+  const factCandidateCount = Math.min(
+    MAX_LEGAL_RERANK_CANDIDATES,
+    factMatches.length
+  );
+  const legalCandidateCount = Math.min(
+    MAX_LEGAL_RERANK_CANDIDATES - factCandidateCount,
+    legalOnlyCandidates.length
+  );
+  // Sample across the full set so early records do not monopolize legal reranking.
+  const sampledLegalCandidates = Array.from(
+    { length: legalCandidateCount },
+    (_, index) =>
+      legalOnlyCandidates[
+        Math.floor(
+          ((index + 0.5) * legalOnlyCandidates.length) / legalCandidateCount
+        )
+      ]
+  );
+
+  const rerankedMatches = [
+    ...factMatches.slice(0, factCandidateCount),
+    ...sampledLegalCandidates,
+  ]
+    .map(({ complaint, match: preliminaryMatch }) => {
       const complaintResult = analyzeComplaintWithCentralRag({
         description: complaint.description,
         accused: complaint.accused,
@@ -238,9 +310,17 @@ export function analyzeInstitutionalDecisions(
         new Set(complaintResult.suggestedLaws.map(legalSectionKey)),
         queryResult.classification,
         complaintResult.classification
-      );
+      ) || preliminaryMatch;
     })
-    .filter((match): match is InstitutionalDecisionMatch => Boolean(match))
+    .filter(
+      (match): match is InstitutionalDecisionMatch => Boolean(match)
+    );
+  const matches = [
+    ...rerankedMatches,
+    ...factMatches
+      .slice(factCandidateCount)
+      .map(({ match }) => match),
+  ]
     .sort((a, b) => b.similarityPercent - a.similarityPercent)
     .slice(0, limit);
 
@@ -272,7 +352,7 @@ export function analyzeInstitutionalDecisions(
       matches.length > 0
         ? [
             `नयाँ उजुरीको प्रकृति ${queryResult.classification} रूपमा पहिचान भएको छ।`,
-            `पूर्वउजुरीहरूसँग समान कानुनी दफा वा तथ्यका आधारहरू तुलना गरिएका छन्।`,
+            'तथ्य र प्रकृति मिल्ने अभिलेखलाई पहिले छानेर शीर्ष उम्मेदवारमा समान कानुनी दफा समेत जाँच गरिएको छ।',
             'पुरानो निर्णय संस्थागत सन्दर्भ मात्र हुन्; नयाँ उजुरीमा प्रमाण, कानुनी अवस्था र अधिकारक्षेत्र स्वतन्त्र रूपमा परीक्षण गर्नुपर्छ।',
           ]
         : ['पर्याप्त मिल्दोजुल्दो अभिलेख नभएकाले पूर्वनिर्णयसँग तुलना गर्न सकिएन।'],
