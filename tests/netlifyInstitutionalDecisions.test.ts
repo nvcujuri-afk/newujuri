@@ -79,6 +79,7 @@ test('Netlify institutional decisions function returns JSON match', async () => 
         match.finalDecision === 'छानबिन गर्न टोली गठन गर्ने।'
     )
   );
+  assert.equal(fs.existsSync(AUDIT_PATH), false);
 });
 
 test('Netlify institutional decisions function rejects missing session', async () => {

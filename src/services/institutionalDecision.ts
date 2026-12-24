@@ -217,7 +217,8 @@ export function analyzeInstitutionalDecisions(
   query: InstitutionalDecisionQuery,
   complaints: Complaint[],
   user: User,
-  limit = 5
+  limit = 5,
+  options: { persistAudit?: boolean } = {}
 ): InstitutionalDecisionAnalysis {
   const allowedComplaints = safePermissionFilter(user, complaints);
   const queryResult = analyzeComplaintWithCentralRag(query);
@@ -324,7 +325,9 @@ export function analyzeInstitutionalDecisions(
     .sort((a, b) => b.similarityPercent - a.similarityPercent)
     .slice(0, limit);
 
-  writeAudit(user, query, matches);
+  if (options.persistAudit !== false) {
+    writeAudit(user, query, matches);
+  }
 
   const decisions = [
     ...new Set(

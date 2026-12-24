@@ -186,7 +186,9 @@ export async function handler(
             : undefined,
       },
       complaints,
-      user as User
+      user as User,
+      5,
+      { persistAudit: false }
     );
 
     logStage(requestId, 'RETRIEVAL_COMPLETED', startedAt, {
@@ -205,6 +207,12 @@ export async function handler(
     const statusCode = sourceError
       ? sourceError.code === 'SOURCE_TIMEOUT' ? 504 : 503
       : 500;
+    const systemErrorCode =
+      error instanceof Error &&
+      'code' in error &&
+      typeof error.code === 'string'
+        ? error.code
+        : undefined;
     console.error(JSON.stringify({
       service: 'ai-institutional-decisions',
       requestId,
@@ -213,6 +221,7 @@ export async function handler(
       elapsedMs: Date.now() - startedAt,
       errorCode,
       errorName: error instanceof Error ? error.name : 'UnknownError',
+      systemErrorCode,
       errorLocation: sourceError ? undefined : safeErrorLocation(error),
     }));
     return jsonResponse(statusCode, {
