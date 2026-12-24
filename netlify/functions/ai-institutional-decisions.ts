@@ -63,6 +63,16 @@ function logStage(
   }));
 }
 
+function safeErrorLocation(error: unknown): string | undefined {
+  if (!(error instanceof Error) || !error.stack) return undefined;
+  return error.stack
+    .split('\n')
+    .slice(1, 5)
+    .map((frame) => frame.trim())
+    .join(' | ')
+    .slice(0, 600);
+}
+
 export async function handler(
   event: NetlifyEvent
 ): Promise<NetlifyResponse> {
@@ -203,6 +213,7 @@ export async function handler(
       elapsedMs: Date.now() - startedAt,
       errorCode,
       errorName: error instanceof Error ? error.name : 'UnknownError',
+      errorLocation: sourceError ? undefined : safeErrorLocation(error),
     }));
     return jsonResponse(statusCode, {
       success: false,
@@ -211,6 +222,8 @@ export async function handler(
         code: errorCode,
         message: sourceError?.code === 'SOURCE_TIMEOUT'
           ? 'उजुरी स्रोतबाट समयमै जवाफ प्राप्त भएन।'
+          : sourceError?.code === 'SOURCE_NETWORK_ERROR'
+            ? 'उजुरी स्रोतमा जडान हुन सकेन।'
           : sourceError
             ? 'उजुरी स्रोतबाट मान्य अभिलेख प्राप्त भएन।'
             : 'समान प्रकृतिका पुराना उजुरी खोज्न सकिएन।',

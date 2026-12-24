@@ -140,6 +140,41 @@ test('Netlify institutional function returns JSON for an invalid Sheets response
   }
 });
 
+test('Netlify institutional function distinguishes a Sheets network failure', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new TypeError('sensitive request details');
+  };
+  try {
+    const response = await handler({
+      httpMethod: 'POST',
+      body: JSON.stringify({
+        query: {
+          description: 'A valid complaint description.',
+        },
+        user: {
+          id: 'admin',
+          username: 'admin',
+          name: 'Admin',
+          role: 'admin',
+          sessionToken: 'test-session-token',
+        },
+      }),
+    });
+
+    assert.equal(response.statusCode, 503);
+    const parsed = JSON.parse(response.body) as {
+      success?: boolean;
+      error?: { code?: string; message?: string };
+    };
+    assert.equal(parsed.success, false);
+    assert.equal(parsed.error?.code, 'SOURCE_NETWORK_ERROR');
+    assert.match(parsed.error?.message || '', /जडान हुन सकेन/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test(
   'Netlify institutional function fetches a real decided complaint from Sheets',
   {

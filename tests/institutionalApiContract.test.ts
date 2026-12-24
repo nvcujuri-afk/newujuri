@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseApiResponse } from '../src/services/aiService';
+import {
+  ApiResponseError,
+  parseApiResponse,
+} from '../src/services/aiService';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -16,6 +19,31 @@ test('HTML login/error response is rejected before JSON parsing', async () => {
     parseApiResponse(response),
     /JSON/
   );
+});
+
+test('API error preserves the request ID for diagnostics', async () => {
+  const response = new Response(
+    JSON.stringify({
+      success: false,
+      data: null,
+      error: {
+        code: 'COMPLAINT_RETRIEVAL_FAILED',
+        message: 'समान प्रकृतिका पुराना उजुरी खोज्न सकिएन।',
+        requestId: 'request-test-123',
+      },
+    }),
+    {
+      status: 500,
+      headers: { 'Content-Type': 'application/json' },
+    }
+  );
+
+  await assert.rejects(parseApiResponse(response), (error: unknown) => {
+    assert.ok(error instanceof ApiResponseError);
+    assert.equal(error.requestId, 'request-test-123');
+    assert.match(error.message, /request-test-123/);
+    return true;
+  });
 });
 
 async function waitForServer(url: string, timeoutMs = 30000): Promise<void> {

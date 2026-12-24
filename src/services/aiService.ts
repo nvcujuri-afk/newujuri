@@ -141,7 +141,8 @@ export interface AiSourceQaResult {
 export class ApiResponseError extends Error {
   constructor(
     message: string,
-    public readonly code = 'INVALID_API_RESPONSE'
+    public readonly code = 'INVALID_API_RESPONSE',
+    public readonly requestId?: string
   ) {
     super(message);
   }
@@ -187,18 +188,24 @@ export async function parseApiResponse<T>(resp: Response): Promise<T> {
   const envelope = parsed as {
     success?: boolean;
     data?: unknown;
-    error?: string | { code?: string; message?: string };
+    error?: string | { code?: string; message?: string; requestId?: string };
   };
   if (envelope.success === false) {
     const errorMessage =
       typeof envelope.error === 'string'
         ? envelope.error
         : envelope.error?.message || 'API अनुरोध असफल भयो।';
+    const requestId =
+      typeof envelope.error === 'object' &&
+      typeof envelope.error.requestId === 'string'
+        ? envelope.error.requestId
+        : undefined;
     throw new ApiResponseError(
-      errorMessage,
+      requestId ? `${errorMessage} (अनुरोध ID: ${requestId})` : errorMessage,
       typeof envelope.error === 'object'
         ? envelope.error.code || 'API_ERROR'
-        : 'API_ERROR'
+        : 'API_ERROR',
+      requestId
     );
   }
   if (!resp.ok) {

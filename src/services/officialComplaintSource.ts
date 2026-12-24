@@ -14,6 +14,7 @@ const SHEETS_FETCH_TIMEOUT_MS = 18_000;
 
 export type OfficialComplaintSourceErrorCode =
   | 'SOURCE_TIMEOUT'
+  | 'SOURCE_NETWORK_ERROR'
   | 'SOURCE_HTTP_ERROR'
   | 'SOURCE_INVALID_RESPONSE'
   | 'SOURCE_INVALID_JSON'
@@ -44,12 +45,27 @@ export async function fetchOfficialComplaints(
     SHEETS_FETCH_TIMEOUT_MS
   );
   try {
-    const resp = await fetch(url, {
-      method: 'GET',
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    const text = await resp.text();
+    let resp: Response;
+    let text: string;
+    try {
+      resp = await fetch(url, {
+        method: 'GET',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      text = await resp.text();
+    } catch {
+      if (controller.signal.aborted) {
+        throw new OfficialComplaintSourceError(
+          'SOURCE_TIMEOUT',
+          'Google Sheets request timed out'
+        );
+      }
+      throw new OfficialComplaintSourceError(
+        'SOURCE_NETWORK_ERROR',
+        'Google Sheets request failed'
+      );
+    }
     const trimmed = text.trim();
     if (!resp.ok) {
       throw new OfficialComplaintSourceError(
