@@ -285,10 +285,9 @@ export function NewComplaintForm({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-medium">उजुरीकर्ताको नाम *</label>
+            <label className="mb-1 block text-xs font-medium">उजुरीकर्ताको नाम</label>
             <input
               type="text"
-              required
               value={complainant}
               onChange={(e) => setComplainant(e.target.value)}
               placeholder="उजुरीकर्ताको नाम वा गोप्य"
@@ -296,9 +295,10 @@ export function NewComplaintForm({
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium">विपक्षी / आरोपित निकाय वा व्यक्ति</label>
+            <label className="mb-1 block text-xs font-medium">विपक्षी / आरोपित निकाय वा व्यक्ति *</label>
             <input
               type="text"
+              required
               value={accused}
               onChange={(e) => setAccused(e.target.value)}
               placeholder="कार्यालय, पदाधिकारी वा निर्माण व्यवसायी"
