@@ -172,6 +172,9 @@ const SEMANTIC_CONCEPT_EXPANSIONS: Array<{
 class LocalLegalRagStore {
   private chunks: EnrichedLegalChunk[] = [];
   private chunkById = new Map<string, EnrichedLegalChunk>();
+  private sectionChunks = new Map<string, Array<{ index: number; chunk: EnrichedLegalChunk }>>();
+  private actNames = new Set<string>();
+  private actNameMatches = new Map<string, string[]>();
   private indexMeta: LegalIndexFile | null = null;
   private invertedIndex = new Map<string, Array<{ idx: number; tf: number }>>();
   private docLengths: number[] = [];
@@ -200,6 +203,13 @@ class LocalLegalRagStore {
       const c = JSON.parse(lines[i]) as EnrichedLegalChunk;
       this.chunks.push(c);
       this.chunkById.set(c.chunk_id, c);
+      this.actNames.add(c.act_name);
+      if (c.section_number_norm) {
+        const key = `${c.act_name}::${c.section_number_norm}`;
+        const sectionChunks = this.sectionChunks.get(key) || [];
+        sectionChunks.push({ index: i, chunk: c });
+        this.sectionChunks.set(key, sectionChunks);
+      }
 
       const searchable = `${c.act_name} ${c.section_title || ''} ${c.legal_text}`;
       const tokens = tokenize(searchable);
@@ -242,13 +252,16 @@ class LocalLegalRagStore {
   findExactSection(actNameSubstr: string, sectionNum: string): EnrichedLegalChunk[] {
     this.ensureLoaded();
     const normSec = normalizeDigits(sectionNum);
-    const results: EnrichedLegalChunk[] = [];
-    for (const c of this.chunks) {
-      if (c.act_name.includes(actNameSubstr) && c.section_number_norm === normSec) {
-        results.push(c);
-      }
+    let matchingActNames = this.actNameMatches.get(actNameSubstr);
+    if (!matchingActNames) {
+      matchingActNames = [...this.actNames].filter((name) => name.includes(actNameSubstr));
+      this.actNameMatches.set(actNameSubstr, matchingActNames);
     }
-    return results;
+
+    return matchingActNames
+      .flatMap((actName) => this.sectionChunks.get(`${actName}::${normSec}`) || [])
+      .sort((a, b) => a.index - b.index)
+      .map(({ chunk }) => chunk);
   }
 
   bm25Search(queryTokens: string[], topK = 40): Array<{ chunk: EnrichedLegalChunk; score: number }> {
