@@ -19,12 +19,18 @@ import type {
   NotificationItem,
   OnlineComplaint,
   Project,
+  ProjectMonitoringRecord,
   SurveyRecord,
   TechnicalExaminer,
   User,
 } from '../types/nvc';
 import { createEmptySurvey, SURVEY_HEADERS } from '../data/survey';
-import { getCurrentNepaliDate, normalizeDateToBSISO } from '../utils/nepaliCalendar';
+import { PROJECT_MONITORING_CHECKS } from '../data/projectMonitoring';
+import {
+  devanagariToLatin,
+  getCurrentNepaliDate,
+  normalizeDateToBSISO,
+} from '../utils/nepaliCalendar';
 import {
   normalizeEmployeeMonitoringDate,
   normalizeEmployeeMonitoringTime,
@@ -44,7 +50,7 @@ export {
 export const SHEETS_CONFIG = {
   WEB_APP_URL:
     (import.meta.env?.VITE_GOOGLE_SHEETS_URL as string | undefined)?.trim() ||
-    'https://script.google.com/macros/s/AKfycbwhTvlnGTDa2YzZjDw6U7z1KJyIZ3BvmY7j-7LCZmDqw_lSGDyhTFGFRzKG3_Fu1fCWRg/exec',
+    'https://script.google.com/macros/s/AKfycbzmMOzfI-S9jukWObK-9uB2-v-Pt51wS13yJ46v9EeYVQpZsXVbmAzGAWCj-UZv9gLU5Q/exec',
   API_KEY: 'nvc2026secretkey',
   TIMEOUT: 45000,
 };
@@ -259,6 +265,90 @@ export function formatProjectFromSheet(raw: Record<string, unknown>): Project | 
     created_by: get('created_by'),
     created_at: get('created_at'),
   };
+}
+
+export function formatProjectMonitoringFromSheet(
+  raw: Record<string, unknown>
+): ProjectMonitoringRecord | null {
+  const get = makeAccessor(raw);
+  const id = get('monitoring_id', 'id');
+  if (!id) return null;
+  const number = (key: string) => {
+    const parsed = Number(devanagariToLatin(get(key)).replace(/,/g, ''));
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+  const checks = Object.fromEntries(
+    PROJECT_MONITORING_CHECKS.map(({ key }) => {
+      const answer = get(`check_${key}_answer`).toLowerCase();
+      return [
+        key,
+        {
+          answer: answer === 'yes' || answer === 'no' ? answer : '',
+          comment: get(`check_${key}_comment`),
+        },
+      ];
+    })
+  ) as ProjectMonitoringRecord['checks'];
+  return {
+    id,
+    projectName: get('project_name'),
+    province: get('province'),
+    district: get('district'),
+    localLevel: get('local_level'),
+    wardNo: get('ward_no'),
+    implementingAgency: get('implementing_agency'),
+    contractor: get('contractor'),
+    contractNumber: get('contract_number'),
+    contractDate: normalizeDateToBSISO(get('contract_date')),
+    startDate: normalizeDateToBSISO(get('start_date')),
+    expectedCompletionDate: normalizeDateToBSISO(get('expected_completion_date')),
+    approvedCostLakh: number('approved_cost_lakh'),
+    expenditureLakh: number('expenditure_lakh'),
+    physicalProgress: number('physical_progress'),
+    monitoringDate: normalizeDateToBSISO(get('monitoring_date')),
+    monitoringTeam: get('monitoring_team'),
+    checks,
+    overallObservation: get('overall_observation'),
+    recommendation: get('recommendation'),
+    shakha: canonicalShakha(get('shakha')),
+    mahashakha: canonicalMahashakha(get('mahashakha')),
+    createdBy: get('createdBy', 'created_by'),
+    createdAt: get('createdAt', 'created_at'),
+    updatedBy: get('updatedBy', 'updated_by'),
+    updatedAt: get('updatedAt', 'updated_at'),
+  };
+}
+
+export function serializeProjectMonitoringForSheet(
+  record: ProjectMonitoringRecord
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    monitoring_id: record.id,
+    project_name: record.projectName,
+    province: record.province,
+    district: record.district,
+    local_level: record.localLevel,
+    ward_no: record.wardNo,
+    implementing_agency: record.implementingAgency,
+    contractor: record.contractor,
+    contract_number: record.contractNumber,
+    contract_date: record.contractDate,
+    start_date: record.startDate,
+    expected_completion_date: record.expectedCompletionDate,
+    approved_cost_lakh: record.approvedCostLakh,
+    expenditure_lakh: record.expenditureLakh,
+    physical_progress: record.physicalProgress,
+    monitoring_date: record.monitoringDate,
+    monitoring_team: record.monitoringTeam,
+    overall_observation: record.overallObservation,
+    recommendation: record.recommendation,
+    shakha: record.shakha || '',
+  };
+  PROJECT_MONITORING_CHECKS.forEach(({ key }) => {
+    payload[`check_${key}_answer`] = record.checks[key]?.answer || '';
+    payload[`check_${key}_comment`] = record.checks[key]?.comment || '';
+  });
+  return payload;
 }
 
 export function formatTechnicalExaminerFromSheet(raw: Record<string, unknown>): TechnicalExaminer | null {

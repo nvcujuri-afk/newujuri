@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   applyAssignmentHistoryToComplaints,
   assignmentStatusLabelNepali,
+  formatComplaintAssignmentLabel,
   groupAssignmentHistoryByComplaint,
   isComplaintAssignedToOfficer,
   matchesOfficerIdentity,
@@ -69,6 +70,70 @@ test('unassigned complaints show no fabricated assignment and return जिम�
   assert.equal(resolved.hasAssignment, false);
   assert.equal(resolved.assignedTo, '');
   assert.equal(assignmentStatusLabelNepali(resolved.assignmentStatus), 'जिम्मेवारी तोकिएको छैन');
+});
+
+test('complaint list assignment label resolves the assigned officer name and branch from the latest history', () => {
+  const officer: User = {
+    id: 'u-bhawana',
+    username: 'bhawana',
+    name: 'भावना पुडासैनी',
+    role: 'officer',
+  };
+  const complaint = makeComplaint({
+    id: 'C-LATEST',
+    assignedTo: 'oldOfficer',
+    shakha: 'पुरानो शाखा',
+  });
+  const history: ComplaintAssignmentHistory[] = [
+    {
+      historyId: 'h-old',
+      complaintId: 'C-LATEST',
+      assignedTo: 'oldOfficer',
+      shakha: 'पुरानो शाखा',
+      assignedAt: '2083-04-01',
+    },
+    {
+      historyId: 'h-new',
+      complaintId: 'C-LATEST',
+      previousAssignedTo: 'oldOfficer',
+      assignedTo: 'bhawana',
+      shakha: 'सूचना सङ्कलन तथा उजुरी व्यवस्थापन',
+      assignedAt: '2083-05-01',
+    },
+  ];
+
+  assert.equal(
+    formatComplaintAssignmentLabel(complaint, history, [officer]),
+    'सूचना सङ्कलन तथा उजुरी व्यवस्थापन / भावना पुडासैनी'
+  );
+});
+
+test('complaint list assignment label distinguishes branch-only and fully unassigned records', () => {
+  const branchOnly = makeComplaint({
+    id: 'C-BRANCH-ONLY',
+    assignedTo: 'oldOfficer',
+  });
+  const branchOnlyHistory: ComplaintAssignmentHistory[] = [
+    {
+      historyId: 'h-branch',
+      complaintId: 'C-BRANCH-ONLY',
+      assignedTo: '',
+      shakha: 'सूचना सङ्कलन तथा उजुरी व्यवस्थापन',
+      assignedAt: '2083-05-01',
+    },
+  ];
+  const unassigned = makeComplaint({
+    id: 'C-NONE',
+    shakha: '',
+    assignedShakha: '',
+    assignedTo: '',
+  });
+
+  assert.equal(
+    formatComplaintAssignmentLabel(branchOnly, branchOnlyHistory),
+    'सूचना सङ्कलन तथा उजुरी व्यवस्थापन / Unassigned'
+  );
+  assert.equal(formatComplaintAssignmentLabel(unassigned), 'Unassigned');
 });
 
 test('groupAssignmentHistoryByComplaint isolates complaints and deduplicates identical historyIds', () => {

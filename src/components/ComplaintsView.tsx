@@ -33,6 +33,7 @@ import type {
   ComplaintAssignmentHistory,
   ComplaintStatus,
   ComplaintStatusHistory,
+  BulkAssignmentResult,
   User,
 } from '../types/nvc';
 import {
@@ -54,6 +55,8 @@ import {
 import { classifyComplaintCategory } from '../utils/complaintCategory';
 import {
   assignmentStatusLabelNepali,
+  formatComplaintAssignmentLabel,
+  groupAssignmentHistoryByComplaint,
   matchesOfficerIdentity,
   resolveComplaintAssignment,
 } from '../utils/complaintAssignment';
@@ -87,7 +90,7 @@ interface ComplaintsViewProps {
     deadline?: string;
     remarks?: string;
     instructions?: string;
-  }) => Promise<{ success: boolean; message?: string }>;
+  }) => Promise<BulkAssignmentResult>;
   onDeleteComplaint: (id: string, password: string) => Promise<boolean>;
   onNotify: (text: string, variant?: 'success' | 'error' | 'warning' | 'info') => void;
 }
@@ -144,6 +147,37 @@ export function ComplaintsView({
   const [complaintIdsFilter, setComplaintIdsFilter] = useState(initialComplaintIds);
   const complaintIdSet = useMemo(() => new Set(complaintIdsFilter), [complaintIdsFilter]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const assignmentHistoryByComplaint = useMemo(
+    () => groupAssignmentHistoryByComplaint(assignmentHistory),
+    [assignmentHistory]
+  );
+  const assignmentOfficerDirectory = useMemo(() => {
+    const directory = new Map<string, User>();
+    const candidates = user.role === 'officer' ? [...users, user] : users;
+    candidates.forEach((officer) => {
+      const username = String(officer.username || '').trim().toLowerCase();
+      if (officer.role === 'officer' && username && !directory.has(username)) {
+        directory.set(username, officer);
+      }
+    });
+    return Array.from(directory.values());
+  }, [user, users]);
+  const assignmentLabels = useMemo(() => {
+    const labels = new Map<string, string>();
+    complaints.forEach((complaint) => {
+      const complaintId = String(complaint.id || '').trim();
+      if (!complaintId) return;
+      labels.set(
+        complaintId,
+        formatComplaintAssignmentLabel(
+          complaint,
+          assignmentHistoryByComplaint.get(complaintId) || [],
+          assignmentOfficerDirectory
+        )
+      );
+    });
+    return labels;
+  }, [assignmentHistoryByComplaint, assignmentOfficerDirectory, complaints]);
 
   // Modals
   const [viewing, setViewing] = useState<Complaint | null>(null);
@@ -165,6 +199,7 @@ export function ComplaintsView({
   const [bulkAssignRemarks, setBulkAssignRemarks] = useState('');
   const [bulkAssignInstructions, setBulkAssignInstructions] = useState('');
   const [assigning, setAssigning] = useState(false);
+  const [bulkAssignmentResult, setBulkAssignmentResult] = useState<BulkAssignmentResult | null>(null);
 
   const [bulkRemarksOpen, setBulkRemarksOpen] = useState(false);
   const [bulkRemarksText, setBulkRemarksText] = useState('');
@@ -388,17 +423,29 @@ export function ComplaintsView({
         remarks: bulkAssignRemarks.trim() || undefined,
         instructions: bulkAssignInstructions.trim() || undefined,
       });
-      if (!result.success) {
-        onNotify(result.message || 'सामूहिक जिम्मेवारी प्रदान असफल भयो।', 'error');
-        return;
-      }
       setSelectedIds([]);
       setBulkAssignOpen(false);
       setBulkAssignConfirm(false);
-      onNotify(
-        `${latinToDevanagari(selectedComplaints.length)} वटा उजुरी सफलतापूर्वक सम्बन्धित अधिकृतलाई जिम्मेवारी प्रदान गरियो।`,
-        'success'
-      );
+      setBulkAssignmentResult(result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setSelectedIds([]);
+      setBulkAssignOpen(false);
+      setBulkAssignConfirm(false);
+      setBulkAssignmentResult({
+        success: false,
+        requested: selectedComplaints.length,
+        count: 0,
+        assignments: [],
+        duplicates: [],
+        errors: selectedComplaints.map((complaint) => ({
+          complaintId: complaint.id,
+          registrationNumber: complaint.id,
+          error: message,
+        })),
+        warnings: [],
+        message: 'सामूहिक Assignment अनुरोध पूरा हुन सकेन।',
+      });
     } finally {
       setAssigning(false);
     }
@@ -973,6 +1020,8 @@ export function ComplaintsView({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {pageItems.map((c) => {
                   const ageDays = c.status !== 'resolved' ? getComplaintAgeDays(c) : 0;
+                  const assignmentLabel =
+                    assignmentLabels.get(String(c.id || '').trim()) || 'Unassigned';
                   const locationDetails = [
                     c.province,
                     c.district,
@@ -1050,8 +1099,11 @@ export function ComplaintsView({
                         </div>
                       </td>
                       <td className="max-w-[180px] px-2 py-2 align-top">
-                        <p className="truncate font-medium text-slate-700 dark:text-slate-200">
-                          {c.shakha || '-'}
+                        <p
+                          className="line-clamp-2 break-words font-medium leading-4 text-slate-700 dark:text-slate-200"
+                          title={assignmentLabel}
+                        >
+                          {assignmentLabel}
                         </p>
                         <p className="mt-0.5 text-[11px] text-slate-500">
                           {sourceLabelNepali(c.source)}
@@ -1105,14 +1157,6 @@ export function ComplaintsView({
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => setPrintComplaint(c)}
-                            className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800"
-                            title="प्रिन्ट स्लिप"
-                          >
-                            <Printer className="h-3.5 w-3.5" />
-                          </button>
                         </div>
                       </td>
                     </tr>
@@ -1565,7 +1609,6 @@ export function ComplaintsView({
                 onChange={(val) =>
                   setEditDraft((p) => ({ ...p, implementationReceivedDate: val }))
                 }
-                usePortal
               />
             </div>
           </div>
@@ -1704,6 +1747,104 @@ export function ComplaintsView({
           placeholder="चयन गरिएका उजुरीका लागि साझा कैफियत..."
           className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
         />
+      </Modal>
+
+      <Modal
+        open={Boolean(bulkAssignmentResult)}
+        onClose={() => setBulkAssignmentResult(null)}
+        title="सामूहिक Assignment नतिजा"
+        subtitle={bulkAssignmentResult?.message}
+        maxWidth="max-w-2xl"
+        footer={
+          <button
+            type="button"
+            onClick={() => setBulkAssignmentResult(null)}
+            className="rounded-lg bg-slate-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+          >
+            बन्द गर्नुहोस्
+          </button>
+        }
+      >
+        {bulkAssignmentResult && (
+          <div className="space-y-4 text-sm">
+            {bulkAssignmentResult.duplicates.length === bulkAssignmentResult.requested &&
+            bulkAssignmentResult.requested > 0 ? (
+              <p className="rounded-lg bg-amber-50 p-3 font-medium text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                चयन गरिएका सबै उजुरी सम्बन्धित अधिकृतलाई पहिलेनै assign भइसकेका छन्। नयाँ Assignment गर्नुपर्ने उजुरी भेटिएन।
+              </p>
+            ) : (
+              <div className="space-y-1 rounded-lg bg-slate-50 p-3 dark:bg-slate-950/60">
+                <p>{latinToDevanagari(bulkAssignmentResult.requested)} वटा उजुरीमध्ये:</p>
+                <p className="text-emerald-700 dark:text-emerald-300">
+                  ✓ {latinToDevanagari(bulkAssignmentResult.count)} वटा उजुरी सफलतापूर्वक Assign भए।
+                </p>
+                <p className="text-amber-700 dark:text-amber-300">
+                  ⚠ {latinToDevanagari(bulkAssignmentResult.duplicates.length)} वटा उजुरी पहिले नै Assign भइसकेका छन्।
+                </p>
+                {bulkAssignmentResult.errors.length > 0 && (
+                  <p className="text-red-700 dark:text-red-300">
+                    {latinToDevanagari(bulkAssignmentResult.errors.length)} वटा उजुरी Assign हुन सकेनन्।
+                  </p>
+                )}
+              </div>
+            )}
+
+            {bulkAssignmentResult.assignments.length > 0 && (
+              <section>
+                <h4 className="mb-2 font-semibold text-emerald-800 dark:text-emerald-300">सफल Assignment</h4>
+                <ul className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-emerald-200 p-2 dark:border-emerald-900">
+                  {bulkAssignmentResult.assignments.map((item) => (
+                    <li key={item.complaintId}>
+                      {item.registrationNumber} — {item.officerName}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {bulkAssignmentResult.duplicates.length > 0 && (
+              <section>
+                <h4 className="mb-2 font-semibold text-amber-800 dark:text-amber-300">पहिल्यै Assign भएका उजुरी</h4>
+                <ul className="max-h-40 space-y-2 overflow-y-auto rounded-lg border border-amber-200 p-2 dark:border-amber-900">
+                  {bulkAssignmentResult.duplicates.map((item) => (
+                    <li key={item.complaintId}>
+                      <p>{item.registrationNumber} — {item.officerName}</p>
+                      <p className="text-xs text-amber-700 dark:text-amber-300">
+                        स्थिति: पहिलेनै assign भइसकेको छ। यो उजुरी सम्बन्धित अधिकृतलाई पहिलेनै assign भइसकेको छ।
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {bulkAssignmentResult.errors.length > 0 && (
+              <section>
+                <h4 className="mb-2 font-semibold text-red-800 dark:text-red-300">असफल उजुरी / Error</h4>
+                <ul className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-red-200 p-2 dark:border-red-900">
+                  {bulkAssignmentResult.errors.map((item, index) => (
+                    <li key={`${item.complaintId}-${index}`}>
+                      {item.registrationNumber || item.complaintId || 'Assignment'} — {item.error}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {bulkAssignmentResult.warnings.length > 0 && (
+              <section>
+                <h4 className="mb-2 font-semibold text-orange-800 dark:text-orange-300">सुरक्षित भए पनि ध्यान दिनुपर्ने विवरण</h4>
+                <ul className="max-h-32 space-y-1 overflow-y-auto rounded-lg border border-orange-200 p-2 dark:border-orange-900">
+                  {bulkAssignmentResult.warnings.map((item, index) => (
+                    <li key={`${item.complaintId}-${index}`}>
+                      {item.registrationNumber || item.complaintId} — {item.error}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+        )}
       </Modal>
 
       <Modal

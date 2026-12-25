@@ -125,7 +125,7 @@ export function AiAssistantWidget({ complaints }: { complaints: Complaint[] }) {
             }
             setOpen(true);
           }}
-          className="flex touch-none select-none cursor-grab items-center gap-2 rounded-full bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white shadow-lg transition hover:bg-blue-800 active:cursor-grabbing"
+          className="flex touch-none select-none cursor-grab items-center gap-2 rounded-full bg-[#2f6fcf] px-4 py-2.5 text-xs font-semibold text-white shadow-lg transition hover:bg-[#2458a8] active:cursor-grabbing"
         >
           <Sparkles className="h-4 w-4" />
           <span>NVC AI सहायक</span>

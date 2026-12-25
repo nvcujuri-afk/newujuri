@@ -260,6 +260,32 @@ export function resolveComplaintAssignment(
   };
 }
 
+export function formatComplaintAssignmentLabel(
+  complaint: Complaint,
+  historyRecords: readonly ComplaintAssignmentHistory[] = [],
+  officers: readonly User[] = []
+): string {
+  const assignment = resolveComplaintAssignment(complaint, historyRecords);
+  const branch = String(
+    assignment.latestRecord?.shakha ||
+      complaint.assignedShakha ||
+      assignment.shakha ||
+      ''
+  ).trim();
+  const rawAssignedTo = String(assignment.assignedTo || '').trim();
+  const assignedOfficer = rawAssignedTo
+    ? officers.find(
+        (officer) =>
+          officer.role === 'officer' &&
+          matchesOfficerIdentity(rawAssignedTo, officer, officers)
+      )
+    : undefined;
+  const officerName = String(assignedOfficer?.name || rawAssignedTo).trim();
+
+  if (!branch && !officerName) return 'Unassigned';
+  return `${branch || 'Unassigned'} / ${officerName || 'Unassigned'}`;
+}
+
 /**
  * Applies the latest valid assignment from ComplaintAssignmentHistory onto complaints
  * so all views (Dashboard, Complaints List, Reports, Workload) see a single consistent truth.

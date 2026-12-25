@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { parentMahashakhaForShakha } from './data/nepalData';
+import { canAccessTechnicalModules, parentMahashakhaForShakha } from './data/nepalData';
 import {
   formatCalendarEventFromSheet,
   formatCitizenCharterFromSheet,
@@ -10,12 +10,14 @@ import {
   formatNoticeFromSheet,
   formatNotificationFromSheet,
   formatOnlineComplaintFromSheet,
+  formatProjectMonitoringFromSheet,
   formatProjectFromSheet,
   formatSurveyFromSheet,
   formatTechnicalExaminerFromSheet,
   getFromGoogleSheets,
   isUsableSessionToken,
   postToGoogleSheets,
+  serializeProjectMonitoringForSheet,
   setApiSessionToken,
 } from './services/sheetsApi';
 import type {
@@ -23,6 +25,7 @@ import type {
   CitizenCharterMonitoringRecord,
   Complaint,
   ComplaintAssignmentHistory,
+  BulkAssignmentResult,
   ComplaintStatusHistory,
   EmployeeMonitoringRecord,
   FiscalYearFilter,
@@ -33,6 +36,7 @@ import type {
   NotificationItem,
   OnlineComplaint,
   Project,
+  ProjectMonitoringRecord,
   SurveyRecord,
   TechnicalExaminer,
   User,
@@ -50,9 +54,18 @@ import {
   loadPersistedFollowUpState,
   mergeFollowUpItems,
 } from './utils/followUpTracking';
+import type {
+  CentralReportDateRange,
+  CentralReportSourceData,
+} from './utils/centralReports';
 import { buildSmartNotifications } from './utils/notificationCenter';
 import { statusLabelNepali } from './utils/exportUtils';
-import { filterByFiscalYear, formatBSDateDisplay, getCurrentNepaliDate } from './utils/nepaliCalendar';
+import {
+  convertBStoADDate,
+  filterByFiscalYear,
+  formatBSDateDisplay,
+  getCurrentNepaliDate,
+} from './utils/nepaliCalendar';
 import { AiAssistantWidget } from './components/AiAssistantWidget';
 import { ComplaintsView } from './components/ComplaintsView';
 import { DashboardLayout } from './components/DashboardLayout';
@@ -67,6 +80,9 @@ const HotspotMapView = lazy(() =>
 );
 const TechnicalProjectsView = lazy(() =>
   import('./components/OperationsModules').then((m) => ({ default: m.TechnicalProjectsView }))
+);
+const ProjectMonitoringView = lazy(() =>
+  import('./components/ProjectMonitoringView').then((m) => ({ default: m.ProjectMonitoringView }))
 );
 const TechnicalExaminersView = lazy(() =>
   import('./components/OperationsModules').then((m) => ({ default: m.TechnicalExaminersView }))
@@ -178,7 +194,12 @@ export default function App() {
     }
   });
 
-  const [activeTab, setActiveTab] = useState<NavTabId>('dashboard');
+  const [activeTab, setActiveTab] = useState<NavTabId>(() => {
+    return typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('tab') === 'project_monitoring'
+      ? 'project_monitoring'
+      : 'dashboard';
+  });
   const [fiscalYear, setFiscalYear] = useState<FiscalYearFilter>('all');
   const [statusPreset, setStatusPreset] = useState<string>('');
   const [agePreset, setAgePreset] = useState<'' | 'overdue_180' | 'critical_365'>('');
@@ -204,6 +225,7 @@ export default function App() {
   const [complaints, setComplaints] = useState<Complaint[]>([]);
   const [onlineComplaints, setOnlineComplaints] = useState<OnlineComplaint[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [projectMonitoring, setProjectMonitoring] = useState<ProjectMonitoringRecord[]>([]);
   const [examiners, setExaminers] = useState<TechnicalExaminer[]>([]);
   const [empMonitoring, setEmpMonitoring] = useState<EmployeeMonitoringRecord[]>([]);
   const [charters, setCharters] = useState<CitizenCharterMonitoringRecord[]>([]);
@@ -263,14 +285,19 @@ export default function App() {
   const loadAllData = useCallback(
     async (activeUser: User) => {
       setLoading(true);
+      setProjectMonitoring([]);
       setAssignmentOfficers([]);
       setComplaintAssignmentHistory([]);
       setComplaintStatusHistory([]);
       try {
+        const canLoadProjectMonitoring = canAccessTechnicalModules(activeUser);
         const requests = [
           getFromGoogleSheets('getComplaints'),
           getFromGoogleSheets('getOnlineComplaints'),
           getFromGoogleSheets('getProjects'),
+          canLoadProjectMonitoring
+            ? getFromGoogleSheets('getProjectMonitoring')
+            : Promise.resolve({ success: false, data: [] }),
           getFromGoogleSheets('getTechnicalExaminers'),
           getFromGoogleSheets('getEmployeeMonitoring'),
           getFromGoogleSheets('getCitizenCharter'),
@@ -294,6 +321,7 @@ export default function App() {
           compRes,
           ocRes,
           prjRes,
+          projectMonitoringRes,
           exmRes,
           empRes,
           ccRes,
@@ -347,6 +375,18 @@ export default function App() {
 
         const parsedProjects = mapSheetList(prjRes, formatProjectFromSheet);
         if (parsedProjects) setProjects(parsedProjects);
+
+        const parsedProjectMonitoring = mapSheetList(
+          projectMonitoringRes,
+          formatProjectMonitoringFromSheet
+        );
+        if (parsedProjectMonitoring) setProjectMonitoring(parsedProjectMonitoring);
+        else if (canLoadProjectMonitoring) {
+          notify(
+            `आयोजना अनुगमन डाटा लोड भएन: ${getSheetLoadError(projectMonitoringRes, 'अज्ञात त्रुटि')}`,
+            'error'
+          );
+        }
 
         const parsedExm = mapSheetList(exmRes, formatTechnicalExaminerFromSheet);
         if (parsedExm) setExaminers(parsedExm);
@@ -442,10 +482,22 @@ export default function App() {
     }
   }, [user, loadAllData]);
 
+  useEffect(() => {
+    if (user && activeTab === 'project_monitoring' && !canAccessTechnicalModules(user)) {
+      setActiveTab('dashboard');
+    }
+  }, [activeTab, user]);
+
   const handleLoginSuccess = (loggedUser: User) => {
     setApiSessionToken(loggedUser.sessionToken);
     setUser(loggedUser);
-    setActiveTab('dashboard');
+    const requestedProjectMonitoring =
+      new URLSearchParams(window.location.search).get('tab') === 'project_monitoring';
+    setActiveTab(
+      requestedProjectMonitoring && canAccessTechnicalModules(loggedUser)
+        ? 'project_monitoring'
+        : 'dashboard'
+    );
     try {
       localStorage.setItem('nvc_session', JSON.stringify({ user: loggedUser }));
     } catch {
@@ -458,6 +510,11 @@ export default function App() {
     setApiSessionToken('');
     setUser(null);
     setComplaints([]);
+    setProjectMonitoring([]);
+    setActiveTab('dashboard');
+    const logoutUrl = new URL(window.location.href);
+    logoutUrl.searchParams.delete('tab');
+    window.history.replaceState({}, '', logoutUrl);
     try {
       localStorage.removeItem('nvc_session');
     } catch {
@@ -705,15 +762,88 @@ export default function App() {
     deadline?: string;
     remarks?: string;
     instructions?: string;
-  }): Promise<{ success: boolean; message?: string }> => {
-    if (!user) return { success: false, message: 'लगइन आवश्यक छ।' };
-    const res = await postToGoogleSheets('bulkAssignComplaints', payload);
-    if (!res.success) {
-      return { success: false, message: res.message || 'सामूहिक जिम्मेवारी प्रदान असफल भयो।' };
+  }): Promise<BulkAssignmentResult> => {
+    const requested = payload.complaintIds.length;
+    if (!user) {
+      return {
+        success: false,
+        requested,
+        count: 0,
+        assignments: [],
+        duplicates: [],
+        errors: [{ complaintId: '', registrationNumber: '', error: 'लगइन आवश्यक छ।' }],
+        warnings: [],
+        message: 'लगइन आवश्यक छ।',
+      };
     }
-    await loadAllData(user);
-    return { success: true, message: res.message };
+    const res = await postToGoogleSheets<BulkAssignmentResult>('bulkAssignComplaints', payload);
+    const result = res.data || {
+      success: false,
+      requested,
+      count: 0,
+      assignments: [],
+      duplicates: [],
+      errors: [{
+        complaintId: '',
+        registrationNumber: '',
+        error: res.message || 'सामूहिक जिम्मेवारी प्रदान असफल भयो।',
+      }],
+      warnings: [],
+      message: res.message || 'सामूहिक जिम्मेवारी प्रदान असफल भयो।',
+    };
+    if (result.count > 0) await loadAllData(user);
+    return { ...result, success: res.success && result.success, message: res.message || result.message };
   };
+
+  const fetchCentralReportSourceData = useCallback(
+    async (range: CentralReportDateRange): Promise<CentralReportSourceData> => {
+      const fromAD = convertBStoADDate(range.from);
+      const toAD = convertBStoADDate(range.to);
+      if (!fromAD || !toAD) throw new Error('छनोट गरिएको वि.सं. मिति AD मा रूपान्तरण गर्न सकिएन।');
+      const toISODate = (date: Date) =>
+        `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+      const response = await getFromGoogleSheets<{
+        complaints: unknown[];
+        surveys: unknown[];
+        charters: unknown[];
+        empMonitoring: unknown[];
+        projects: unknown[];
+      }>('getCentralReportSourceData', {
+        dateFrom: range.from,
+        dateTo: range.to,
+        dateFromAD: toISODate(fromAD),
+        dateToAD: toISODate(toAD),
+      });
+      if (!response.success || !response.data) {
+        throw new Error(response.message || 'छनोट गरिएको अवधिको प्रतिवेदन डेटा Google Sheets बाट प्राप्त भएन।');
+      }
+      const toRows = (value: unknown): Record<string, unknown>[] => {
+        if (!Array.isArray(value)) throw new Error('प्रतिवेदन API बाट मान्य डेटा सूची प्राप्त भएन।');
+        return value.filter(
+          (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object'
+        );
+      };
+
+      return {
+        complaints: toRows(response.data.complaints)
+          .map(formatComplaintFromSheet)
+          .filter((item): item is Complaint => Boolean(item)),
+        surveys: toRows(response.data.surveys)
+          .map(formatSurveyFromSheet)
+          .filter((item): item is SurveyRecord => Boolean(item)),
+        charters: toRows(response.data.charters)
+          .map(formatCitizenCharterFromSheet)
+          .filter((item): item is CitizenCharterMonitoringRecord => Boolean(item)),
+        empMonitoring: toRows(response.data.empMonitoring)
+          .map(formatEmployeeMonitoringFromSheet)
+          .filter((item): item is EmployeeMonitoringRecord => Boolean(item)),
+        projects: toRows(response.data.projects)
+          .map(formatProjectFromSheet)
+          .filter((item): item is Project => Boolean(item)),
+      };
+    },
+    []
+  );
 
   const handleDeleteComplaint = async (id: string, password: string): Promise<boolean> => {
     const res = await postToGoogleSheets('deleteComplaint', { id, password });
@@ -812,6 +942,40 @@ export default function App() {
     } else {
       notify(res.message || 'हटाउन सकिएन।', 'error');
     }
+  };
+
+  const handleSaveProjectMonitoring = async (
+    record: ProjectMonitoringRecord,
+    isEdit: boolean
+  ): Promise<boolean> => {
+    const payload = serializeProjectMonitoringForSheet(record);
+    const res = await postToGoogleSheets(
+      isEdit ? 'updateProjectMonitoring' : 'saveProjectMonitoring',
+      payload
+    );
+    if (!res.success) {
+      notify(res.message || 'आयोजना अनुगमन सुरक्षित गर्न सकिएन।', 'error');
+      return false;
+    }
+    const savedRecord = { ...record, id: String(res.id || record.id) };
+    setProjectMonitoring((previous) =>
+      isEdit
+        ? previous.map((item) => (item.id === savedRecord.id ? savedRecord : item))
+        : [savedRecord, ...previous]
+    );
+    notify(isEdit ? 'आयोजना अनुगमन अद्यावधिक भयो।' : 'आयोजना अनुगमन सुरक्षित भयो।', 'success');
+    return true;
+  };
+
+  const handleDeleteProjectMonitoring = async (id: string): Promise<boolean> => {
+    const res = await postToGoogleSheets('deleteProjectMonitoring', { id });
+    if (!res.success) {
+      notify(res.message || 'आयोजना अनुगमन हटाउन सकिएन।', 'error');
+      return false;
+    }
+    setProjectMonitoring((previous) => previous.filter((record) => record.id !== id));
+    notify('आयोजना अनुगमन अभिलेख हटाइयो।', 'success');
+    return true;
   };
 
   const handleSaveExaminer = async (item: TechnicalExaminer, isEdit: boolean) => {
@@ -1196,6 +1360,10 @@ export default function App() {
       setStatusPresetKey((k) => k + 1);
     }
     setActiveTab(tab);
+    const nextUrl = new URL(window.location.href);
+    if (tab === 'project_monitoring') nextUrl.searchParams.set('tab', tab);
+    else nextUrl.searchParams.delete('tab');
+    window.history.replaceState({}, '', nextUrl);
   };
 
   const smartNotifications = useMemo(() => {
@@ -1352,6 +1520,15 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'project_monitoring' && canAccessTechnicalModules(user) && (
+            <ProjectMonitoringView
+              records={projectMonitoring}
+              user={user}
+              onSave={handleSaveProjectMonitoring}
+              onDelete={handleDeleteProjectMonitoring}
+            />
+          )}
+
           {activeTab === 'technical_examiners' && (
             <TechnicalExaminersView
               examiners={examiners}
@@ -1453,6 +1630,8 @@ export default function App() {
               projects={projects}
               user={user}
               activeUsers={usersList.filter((item) => item.status !== 'inactive').length}
+              fiscalYear={fiscalYear}
+              onFetchCentralReportData={fetchCentralReportSourceData}
             />
           )}
 

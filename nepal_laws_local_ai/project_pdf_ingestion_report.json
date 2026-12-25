@@ -1,0 +1,74 @@
+{
+  "ingestion_version": 2,
+  "built_at": "2026-12-24T19:09:58.334322+05:45",
+  "files": [
+    {
+      "file": "मुलुकी अपराध संहिता, २०७४.pdf",
+      "sha256": "1c3b89eab2653edf5410e6639293cd5aa97f7d666c2760915eef72b599167819",
+      "title": "मुलुकी अपराध संहिता, २०७४",
+      "status": "already_indexed",
+      "pages": 0,
+      "chunks": 0,
+      "reason": null
+    },
+    {
+      "file": "मुलुकी देवानी कार्यविधि संहिता, २०७४.pdf",
+      "sha256": "ec7e8950ca94ca9579f5bef65b9e8ae7d6c39f1c4f051aa6670eb10630ebaa2a",
+      "title": "मुलुकी देवानी कार्यविधि संहिता, २०७४",
+      "status": "verification_pending",
+      "pages": 182,
+      "chunks": 181,
+      "reason": "पृष्ठ पाठ निकालियो; दफा संरचना, OCR शुद्धता, आधिकारिक नाम र संशोधन अवस्था Admin समीक्षा बाँकी।",
+      "encoding_suspected_chunks": 0
+    },
+    {
+      "file": "मुलुकी देवानी संहिता ऐन, २०७४.pdf",
+      "sha256": "7b5b8a166dd9e449746b9bbb401001620ac0da4724b6961d105d6287164c8b65",
+      "title": "मुलुकी देवानी संहिता ऐन, २०७४",
+      "status": "encoding_review_required",
+      "pages": 252,
+      "chunks": 252,
+      "reason": "धेरै Latin अक्षर र थोरै देवनागरी अक्षर भेटिए; मूल PDF सँग font mapping जाँच नभएसम्म यी chunks retrieval बाट रोकिएका छन्।",
+      "encoding_suspected_chunks": 252
+    },
+    {
+      "file": "मुलुकी फौजदारी कार्यविधि संहिता, २०७४.pdf",
+      "sha256": "c962f3ca8117b131c8e67bb2dc91f6fd946ab27bde043c1789371a9b308d89c4",
+      "title": "मुलुकी फौजदारी कार्यविधि संहिता, २०७४",
+      "status": "encoding_review_required",
+      "pages": 206,
+      "chunks": 206,
+      "reason": "धेरै Latin अक्षर र थोरै देवनागरी अक्षर भेटिए; मूल PDF सँग font mapping जाँच नभएसम्म यी chunks retrieval बाट रोकिएका छन्।",
+      "encoding_suspected_chunks": 6
+    },
+    {
+      "file": "रा.स.के. (कार्य व्यवस्थापन) निर्देशिका, २०६८.pdf",
+      "sha256": "66e0452221d8c2a8d89c59e5457738b2a553d1fc6abde6b09d3de69413105ee9",
+      "title": "रा.स.के. (कार्य व्यवस्थापन) निर्देशिका, २०६८",
+      "status": "encoding_review_required",
+      "pages": 23,
+      "chunks": 23,
+      "reason": "धेरै Latin अक्षर र थोरै देवनागरी अक्षर भेटिए; मूल PDF सँग font mapping जाँच नभएसम्म यी chunks retrieval बाट रोकिएका छन्।",
+      "encoding_suspected_chunks": 23
+    },
+    {
+      "file": "रा.स.के. (कार्य संचालन) नियमावली, २०६५.pdf",
+      "sha256": "98dfc9e108450536b6c01bf1292e4244500026c3a8fb276098ffd6291dca1c22",
+      "title": "रा.स.के. (कार्य संचालन) नियमावली, २०६५",
+      "status": "encoding_review_required",
+      "pages": 9,
+      "chunks": 9,
+      "reason": "धेरै Latin अक्षर र थोरै देवनागरी अक्षर भेटिए; मूल PDF सँग font mapping जाँच नभएसम्म यी chunks retrieval बाट रोकिएका छन्।",
+      "encoding_suspected_chunks": 9
+    },
+    {
+      "file": "सार्वजनिक खरिद ऐन, २०६३.pdf",
+      "sha256": "e6c87a9c87a13d16eea8aa7e45c2928012affd8a4b0926ce68a0212f17836e6f",
+      "title": "सार्वजनिक खरिद ऐन, २०६३",
+      "status": "already_indexed",
+      "pages": 0,
+      "chunks": 0,
+      "reason": null
+    }
+  ]
+}

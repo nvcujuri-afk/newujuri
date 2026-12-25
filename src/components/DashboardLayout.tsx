@@ -94,6 +94,7 @@ const TAB_TITLES: Record<NavTabId, string> = {
   hotline: 'हटलाइन उजुरी',
   online_complaints: 'अनलाइन उजुरीहरू',
   technical_projects: 'प्राविधिक परीक्षण',
+  project_monitoring: 'आयोजना अनुगमन',
   technical_examiners: 'प्राविधिक परीक्षक सूची',
   employee_monitoring: 'समय/पोशाक अनुगमन',
   citizen_charter: 'नागरिक बडापत्र अनुगमन',
@@ -185,6 +186,7 @@ export function DashboardLayout({
         ...(canViewTechnical
           ? [
               { id: 'technical_projects' as NavTabId, label: 'प्राविधिक परीक्षण', icon: HardHat },
+              { id: 'project_monitoring' as NavTabId, label: 'आयोजना अनुगमन', icon: ClipboardCheck },
               { id: 'technical_examiners' as NavTabId, label: 'प्राविधिक परीक्षक', icon: UserCog },
               { id: 'sample_testing' as NavTabId, label: 'प्रयोगशाला परीक्षण', icon: FlaskConical, badge: counts.labTests },
             ]

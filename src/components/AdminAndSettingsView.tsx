@@ -573,15 +573,37 @@ interface LegalAuditIssue {
   chunk_id?: string;
   act_name?: string;
   section_number?: string;
+  source_page?: number;
   issues: string[];
   text: string;
   text_sample: string;
+}
+
+interface LegalPdfReviewChunk {
+  chunk_id: string;
+  act_name: string;
+  source_page: number;
+  legal_text: string;
+  verification_status: string;
+  text_integrity_status?: string;
 }
 
 interface LegalAuditReport {
   status: string;
   chunks: { issue_count: number; issues: LegalAuditIssue[] };
   structured: { issue_count: number; issues: LegalAuditIssue[] };
+  projectPdfIngestion?: {
+    built_at?: string;
+    files: Array<{
+      file: string;
+      title: string;
+      status: string;
+      pages: number;
+      chunks: number;
+      encoding_suspected_chunks: number;
+      reason?: string;
+    }>;
+  };
 }
 
 export function LegalVerificationView({
@@ -593,6 +615,9 @@ export function LegalVerificationView({
 }) {
   const [report, setReport] = useState<LegalAuditReport | null>(null);
   const [selected, setSelected] = useState<LegalAuditIssue | null>(null);
+  const [projectPdfActName, setProjectPdfActName] = useState('');
+  const [projectPdfPages, setProjectPdfPages] = useState<LegalPdfReviewChunk[]>([]);
+  const [loadingProjectPdf, setLoadingProjectPdf] = useState(false);
   const [reviewer, setReviewer] = useState(user.username);
   const [correctedText, setCorrectedText] = useState('');
   const [sourceMatch, setSourceMatch] = useState(false);
@@ -618,6 +643,35 @@ export function LegalVerificationView({
       })
       .finally(() => setLoading(false));
   }, [onNotify]);
+
+  const loadProjectPdfPages = async (actName: string) => {
+    if (projectPdfActName === actName) {
+      setProjectPdfActName('');
+      setProjectPdfPages([]);
+      return;
+    }
+
+    setLoadingProjectPdf(true);
+    try {
+      const resp = await fetch(
+        `/api/legal-verification/pdf-chunks/${encodeURIComponent(actName)}`
+      );
+      const data = (await resp.json()) as {
+        success?: boolean;
+        chunks?: LegalPdfReviewChunk[];
+        error?: string;
+      };
+      if (!resp.ok || !data.success || !data.chunks) {
+        throw new Error(data.error || 'Extracted PDF text unavailable');
+      }
+      setProjectPdfActName(actName);
+      setProjectPdfPages(data.chunks);
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Extracted PDF text unavailable', 'error');
+    } finally {
+      setLoadingProjectPdf(false);
+    }
+  };
 
   useEffect(() => {
     setCorrectedText(selected?.text || '');
@@ -657,7 +711,10 @@ export function LegalVerificationView({
       if (!resp.ok || !data.success) {
         throw new Error(data.error || 'Verification failed');
       }
-      onNotify('कानुनी पाठको समीक्षा सुरक्षित भयो।', 'success');
+      onNotify(
+        'कानुनी पाठको समीक्षा सुरक्षित भयो। ज्ञानभण्डारमा लागू गर्न npm run apply:legal-verifications चलाउनुहोस्।',
+        'success'
+      );
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Verification failed', 'error');
     } finally {
@@ -674,8 +731,84 @@ export function LegalVerificationView({
         </h2>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
           मूल PDF र JSON पाठ हातैले तुलना गर्नुहोस्। LLM वा अनुमानबाट कानुनी पाठ सच्याइँदैन।
+          प्रमाणित संशोधनलाई ज्ञानभण्डारमा लागू नगरेसम्म retrieval मा प्रमाणित मानिँदैन।
         </p>
       </div>
+
+      {report?.projectPdfIngestion && (
+        <section className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Project PDF Ingestion तथा प्रमाणीकरण स्थिति
+          </h3>
+          <ul className="mt-3 space-y-2">
+            {report.projectPdfIngestion.files.map((file) => (
+              <li
+                key={file.file}
+                className="rounded-lg border border-slate-100 p-3 text-xs dark:border-slate-800"
+              >
+                <p className="font-semibold text-slate-800 dark:text-slate-200">{file.title}</p>
+                <p className="mt-1 text-slate-600 dark:text-slate-400">
+                  {file.status === 'encoding_review_required'
+                    ? 'Font / Encoding समीक्षा आवश्यक'
+                    : file.status === 'verification_pending'
+                      ? 'स्रोत प्रमाणीकरण बाँकी'
+                      : file.status === 'already_indexed'
+                        ? 'मौजुदा संरचित corpus मा उपलब्ध'
+                        : file.status}
+                  {file.status !== 'already_indexed' &&
+                    ` · ${file.pages} पृष्ठ · ${file.chunks} chunks`}
+                  {file.encoding_suspected_chunks > 0 &&
+                    ` · ${file.encoding_suspected_chunks} encoding-संदिग्ध chunks`}
+                </p>
+                {file.reason && (
+                  <p className="mt-1 text-slate-500 dark:text-slate-400">{file.reason}</p>
+                )}
+                {file.chunks > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={loadingProjectPdf}
+                      onClick={() => void loadProjectPdfPages(file.title)}
+                      className="mt-2 rounded-md border border-slate-300 px-2 py-1 font-medium text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200"
+                    >
+                      {projectPdfActName === file.title
+                        ? 'पृष्ठ सूची बन्द गर्नुहोस्'
+                        : 'PDF पृष्ठहरू समीक्षा गर्नुहोस्'}
+                    </button>
+                    {projectPdfActName === file.title && (
+                      <div className="mt-2 flex max-h-36 flex-wrap gap-1 overflow-y-auto">
+                        {projectPdfPages.map((page) => (
+                          <button
+                            key={page.chunk_id}
+                            type="button"
+                            onClick={() =>
+                              setSelected({
+                                chunk_id: page.chunk_id,
+                                act_name: page.act_name,
+                                source_page: page.source_page,
+                                issues: [page.text_integrity_status || page.verification_status],
+                                text: page.legal_text,
+                                text_sample: page.legal_text.slice(0, 240),
+                              })
+                            }
+                            className={`rounded px-2 py-1 ${
+                              selected?.chunk_id === page.chunk_id
+                                ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/40 dark:text-blue-300'
+                                : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            पृष्ठ {page.source_page} · {page.verification_status}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {loading && <p className="text-sm text-slate-500">Audit report लोड हुँदैछ...</p>}
       {!loading && issues.length === 0 && (
@@ -703,7 +836,9 @@ export function LegalVerificationView({
                   }`}
                 >
                   <span className="block font-semibold">{issue.act_name}</span>
-                  <span className="block text-slate-500">दफा {issue.section_number}</span>
+                  <span className="block text-slate-500">
+                    {issue.source_page ? `पृष्ठ ${issue.source_page}` : `दफा ${issue.section_number}`}
+                  </span>
                 </button>
               ))}
             </div>
@@ -716,12 +851,18 @@ export function LegalVerificationView({
                   <p className="mb-2 text-xs font-semibold">Original PDF</p>
                   <iframe
                     title="Original legal PDF"
-                    src={`/api/legal-verification/pdf/${encodeURIComponent(selected.act_name || '')}`}
+                    src={`/api/legal-verification/pdf/${encodeURIComponent(selected.act_name || '')}${
+                      selected.source_page ? `#page=${selected.source_page}` : ''
+                    }`}
                     className="h-[520px] w-full rounded-lg border border-slate-200 dark:border-slate-700"
                   />
                 </div>
                 <div>
-                  <p className="mb-2 text-xs font-semibold">Extracted JSON पाठ</p>
+                  <p className="mb-2 text-xs font-semibold">
+                    {selected.source_page
+                      ? `Extracted JSON पाठ · पृष्ठ ${selected.source_page}`
+                      : 'Extracted JSON पाठ'}
+                  </p>
                   <textarea
                     value={correctedText}
                     onChange={(event) => setCorrectedText(event.target.value)}

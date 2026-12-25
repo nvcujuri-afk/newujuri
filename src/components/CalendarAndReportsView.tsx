@@ -1,5 +1,4 @@
-import React, { useMemo, useState } from 'react';
-import * as XLSX from 'xlsx';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   CalendarDays,
@@ -24,19 +23,32 @@ import type {
   CitizenCharterMonitoringRecord,
   Complaint,
   EmployeeMonitoringRecord,
+  FiscalYearFilter,
   Project,
   SurveyRecord,
   User,
 } from '../types/nvc';
+import type {
+  CentralReportDateRange,
+  CentralReportSourceData,
+} from '../utils/centralReports';
 import { exportComplaintsToExcel, statusLabelNepali } from '../utils/exportUtils';
-import { computeFiscalComparison } from '../utils/executiveDashboard';
 import {
-  FOLLOWUP_SOURCE_LABELS,
-  FOLLOWUP_STATUS_LABELS,
+  buildCentralReport,
+  type CentralReportId,
+  type CentralReportPayload,
+  validateCentralReportDateRange,
+} from '../utils/centralReports';
+import {
+  downloadCentralReportWorkbook,
+  openCentralReportPrintWindow,
+} from '../utils/centralReportExport';
+import {
   deriveFollowUpItemsFromMonitoring,
   loadPersistedFollowUpState,
   mergeFollowUpItems,
 } from '../utils/followUpTracking';
+import { computeFiscalComplaintRegistrationSummary } from '../utils/executiveDashboard';
 import {
   formatBSDateDisplay,
   getCurrentNepaliDate,
@@ -372,6 +384,8 @@ export function ReportsView({
   projects = [],
   user,
   activeUsers,
+  fiscalYear,
+  onFetchCentralReportData,
 }: {
   complaints: Complaint[];
   allComplaints?: Complaint[];
@@ -381,6 +395,8 @@ export function ReportsView({
   projects?: Project[];
   user: User;
   activeUsers: number;
+  fiscalYear: FiscalYearFilter;
+  onFetchCentralReportData: (range: CentralReportDateRange) => Promise<CentralReportSourceData>;
 }) {
   const todayBs = getCurrentNepaliDate();
   const [initY, initM] = todayBs.split('-').map(Number);
@@ -391,6 +407,59 @@ export function ReportsView({
 
   const [filterShakha, setFilterShakha] = useState('all');
   const [filterStatus, setFilterStatus] = useState('all');
+  const [reportDateFrom, setReportDateFrom] = useState('');
+  const [reportDateTo, setReportDateTo] = useState('');
+  const dateRangeValidation = useMemo(
+    () => validateCentralReportDateRange(reportDateFrom, reportDateTo),
+    [reportDateFrom, reportDateTo]
+  );
+  const validRange = dateRangeValidation.range;
+  const validRangeKey = validRange ? `${validRange.from}|${validRange.to}` : '';
+  const [rangeSourceData, setRangeSourceData] = useState<{
+    key: string;
+    status: 'loading' | 'success' | 'error';
+    data?: CentralReportSourceData;
+    message?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!validRange) {
+      setRangeSourceData(null);
+      return;
+    }
+
+    let active = true;
+    const key = `${validRange.from}|${validRange.to}`;
+    setRangeSourceData({ key, status: 'loading' });
+    onFetchCentralReportData(validRange)
+      .then((data) => {
+        if (active) setRangeSourceData({ key, status: 'success', data });
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setRangeSourceData({
+          key,
+          status: 'error',
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
+    return () => {
+      active = false;
+    };
+  }, [validRange?.from, validRange?.to, onFetchCentralReportData]);
+
+  const hasDateRange = Boolean(reportDateFrom || reportDateTo);
+  const activeRangeData =
+    validRange && rangeSourceData?.key === validRangeKey && rangeSourceData.status === 'success'
+      ? rangeSourceData.data
+      : null;
+  const reportExportReady =
+    !hasDateRange ||
+    Boolean(
+      validRange &&
+        rangeSourceData?.key === validRangeKey &&
+        rangeSourceData.status === 'success'
+    );
 
   const shakhas = useMemo(() => {
     const s = new Set<string>();
@@ -401,17 +470,6 @@ export function ReportsView({
   const overview = useMemo(() => {
     const total = complaints.length;
     const resolved = complaints.filter((complaint) => complaint.status === 'resolved').length;
-    const monthly = NEPALI_MONTHS.map((label, index) => {
-      const month = index + 1;
-      const monthComplaints = complaints.filter((complaint) => {
-        const date = normalizeDateToBSISO(
-          complaint.date || complaint.dateNepali || complaint.entryDate || complaint.createdAt
-        );
-        const [year, monthNumber] = date.split('-').map(Number);
-        return year === reportYear && monthNumber === month;
-      });
-      return { label, total: monthComplaints.length };
-    });
     const branchResolution = shakhas
       .map((shakha) => {
         const branchComplaints = complaints.filter((complaint) => complaint.shakha === shakha);
@@ -430,11 +488,14 @@ export function ReportsView({
       total,
       resolved,
       resolutionRate: total ? Math.round((resolved / total) * 100) : 0,
-      monthly,
       branchResolution,
-      maxMonthly: Math.max(1, ...monthly.map((item) => item.total)),
     };
-  }, [complaints, reportYear, shakhas]);
+  }, [complaints, shakhas]);
+
+  const fiscalComplaintRegistration = useMemo(
+    () => computeFiscalComplaintRegistrationSummary(allComplaints, fiscalYear),
+    [allComplaints, fiscalYear]
+  );
 
   const customFiltered = useMemo(() => {
     return complaints.filter((c) => {
@@ -584,121 +645,58 @@ export function ReportsView({
     return mergeFollowUpItems(derived, loadPersistedFollowUpState());
   }, [charters, empMonitoring, projects]);
 
-  const fiscalComparison = useMemo(
-    () => computeFiscalComparison(allComplaints),
-    [allComplaints]
+  const reportFollowUpItems = useMemo(
+    () => user.role === 'admin'
+      ? followUpItems
+      : followUpItems.filter((item) => item.sourceType !== 'manual'),
+    [user.role, followUpItems]
+  );
+  const reportInput = useMemo(
+    () => ({
+      complaints: hasDateRange ? activeRangeData?.complaints || [] : allComplaints,
+      surveys: hasDateRange ? activeRangeData?.surveys || [] : surveys,
+      charters: hasDateRange ? activeRangeData?.charters || [] : charters,
+      empMonitoring: hasDateRange ? activeRangeData?.empMonitoring || [] : empMonitoring,
+      projects: hasDateRange ? activeRangeData?.projects || [] : projects,
+      followUpItems: reportFollowUpItems,
+      fiscalYear,
+      dateRange: validRange,
+      includeManualFollowUps: user.role === 'admin',
+    }),
+    [
+      activeRangeData,
+      allComplaints,
+      charters,
+      empMonitoring,
+      fiscalYear,
+      hasDateRange,
+      projects,
+      reportFollowUpItems,
+      surveys,
+      user.role,
+      validRange,
+    ]
+  );
+  const centralReports = useMemo<Record<CentralReportId, CentralReportPayload>>(
+    () => ({
+      complaints: buildCentralReport('complaints', reportInput),
+      surveys: buildCentralReport('surveys', reportInput),
+      'citizen-charter': buildCentralReport('citizen-charter', reportInput),
+      'employee-monitoring': buildCentralReport('employee-monitoring', reportInput),
+      'follow-up': buildCentralReport('follow-up', reportInput),
+      comparative: buildCentralReport('comparative', reportInput),
+    }),
+    [reportInput]
   );
 
-  const exportSheetRows = (rows: Record<string, unknown>[], sheetName: string, filename: string) => {
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, sheetName);
-    XLSX.writeFile(wb, `${filename}_${todayBs}.xlsx`);
+  const handleExportCentralReportExcel = (id: CentralReportId) => {
+    downloadCentralReportWorkbook(centralReports[id]);
   };
 
-  const handleExportSurveysExcel = () => {
-    exportSheetRows(
-      surveys.map((s, idx) => ({
-        'क्र.सं.': idx + 1,
-        'सर्वेक्षण मिति': formatBSDateDisplay(s.survey_date) || s.survey_date,
-        प्रदेश: s.pradesh || '-',
-        जिल्ला: s.jilla || '-',
-        कार्यालय: s.mukhya_karyalay || '-',
-        लिङ्ग: s.gender || '-',
-        'समग्र सन्तुष्टि': s.main_satisfaction || '-',
-        सुझाव: s.sujhaw || '-',
-      })),
-      'Service_Survey',
-      'NVC_Service_Survey_Report'
-    );
-  };
-
-  const handleExportChartersExcel = () => {
-    exportSheetRows(
-      charters.map((c, idx) => ({
-        'क्र.सं.': idx + 1,
-        'अनुगमन मिति': formatBSDateDisplay(c.m_date) || c.m_date,
-        प्रदेश: c.m_pradesh || '-',
-        जिल्ला: c.m_jilla || '-',
-        कार्यालय: c.m_office || '-',
-        'बडापत्र स्पष्टता': c.m_q1 || '-',
-        समस्या: c.m_problems || '-',
-        'सुधार निर्देशन': c.m_measures || '-',
-        निरीक्षक: c.monitor_name || '-',
-      })),
-      'Citizen_Charter',
-      'NVC_Citizen_Charter_Report'
-    );
-  };
-
-  const handleExportEmpMonitoringExcel = () => {
-    exportSheetRows(
-      empMonitoring.map((e, idx) => ({
-        'क्र.सं.': idx + 1,
-        मिति: formatBSDateDisplay(e.date) || e.date,
-        कार्यालय: e.officeName || '-',
-        जिल्ला: e.district || '-',
-        'पोशाक कैफियत': e.uniformViolationCount || 0,
-        'समय कैफियत': e.timeViolationCount || 0,
-        'अघिल्लो अनुपस्थिति': e.previousAbsenceViolationCount || 0,
-        'भेटिएन': e.notFoundViolationCount || 0,
-        कैफियत: e.remarks || '-',
-      })),
-      'Time_Dress',
-      'NVC_Time_Dress_Monitoring_Report'
-    );
-  };
-
-  const handleExportFollowUpExcel = () => {
-    exportSheetRows(
-      followUpItems.map((item, idx) => ({
-        'क्र.सं.': idx + 1,
-        स्रोत: FOLLOWUP_SOURCE_LABELS[item.sourceType],
-        'अनुगमन मिति': formatBSDateDisplay(item.monitoringDate) || item.monitoringDate,
-        कार्यालय: item.officeName,
-        समस्या: item.problemSummary,
-        'सुधार कार्य': item.actionRequired,
-        'जिम्मेवार अधिकृत': item.responsibleOfficer,
-        'सम्पन्न मिति': item.dueDate ? formatBSDateDisplay(item.dueDate) : '-',
-        अवस्था: FOLLOWUP_STATUS_LABELS[item.status],
-      })),
-      'FollowUp',
-      'NVC_FollowUp_Report'
-    );
-  };
-
-  const handleExportComparativeExcel = () => {
-    exportSheetRows(
-      [
-        {
-          विवरण: 'कुल दर्ता उजुरी',
-          [`चालु आ.व. (${fiscalComparison.currentFiscalLabel})`]: fiscalComparison.currentTotal,
-          [`अघिल्लो आ.व. (${fiscalComparison.previousFiscalLabel})`]: fiscalComparison.previousTotal,
-        },
-        {
-          विवरण: 'फर्छ्यौट भएका उजुरी',
-          [`चालु आ.व. (${fiscalComparison.currentFiscalLabel})`]: fiscalComparison.currentResolved,
-          [`अघिल्लो आ.व. (${fiscalComparison.previousFiscalLabel})`]: fiscalComparison.previousResolved,
-        },
-        {
-          विवरण: 'चालु उजुरी',
-          [`चालु आ.व. (${fiscalComparison.currentFiscalLabel})`]: fiscalComparison.currentProgress,
-          [`अघिल्लो आ.व. (${fiscalComparison.previousFiscalLabel})`]: fiscalComparison.previousProgress,
-        },
-        {
-          विवरण: 'काम बाँकी उजुरी',
-          [`चालु आ.व. (${fiscalComparison.currentFiscalLabel})`]: fiscalComparison.currentPending,
-          [`अघिल्लो आ.व. (${fiscalComparison.previousFiscalLabel})`]: fiscalComparison.previousPending,
-        },
-        {
-          विवरण: 'फर्छ्यौट दर (%)',
-          [`चालु आ.व. (${fiscalComparison.currentFiscalLabel})`]: fiscalComparison.currentResolutionRate,
-          [`अघिल्लो आ.व. (${fiscalComparison.previousFiscalLabel})`]: fiscalComparison.previousResolutionRate,
-        },
-      ],
-      'Comparative_FY',
-      'NVC_Comparative_FY_Report'
-    );
+  const handleExportCentralReportPdf = (id: CentralReportId) => {
+    if (!openCentralReportPrintWindow(centralReports[id])) {
+      window.alert('PDF प्रतिवेदन खोल्न पप-अप अनुमति दिनुहोस् र पुनः प्रयास गर्नुहोस्।');
+    }
   };
 
   return (
@@ -724,49 +722,101 @@ export function ReportsView({
           </button>
         </div>
 
+        <div className="mb-4 grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/40 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+          <div>
+            <label htmlFor="central-report-date-from" className="mb-1 block text-xs font-medium">
+              मिति देखि (वि.सं.)
+            </label>
+            <NepaliDatePicker
+              id="central-report-date-from"
+              value={reportDateFrom}
+              onChange={setReportDateFrom}
+            />
+          </div>
+          <div>
+            <label htmlFor="central-report-date-to" className="mb-1 block text-xs font-medium">
+              मिति सम्म (वि.सं.)
+            </label>
+            <NepaliDatePicker
+              id="central-report-date-to"
+              value={reportDateTo}
+              onChange={setReportDateTo}
+            />
+          </div>
+          <button
+            type="button"
+            disabled={!hasDateRange}
+            onClick={() => {
+              setReportDateFrom('');
+              setReportDateTo('');
+            }}
+            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+          >
+            मिति हटाउनुहोस्
+          </button>
+          <p
+            aria-live="polite"
+            className={`text-xs sm:col-span-3 ${
+              !dateRangeValidation.valid || rangeSourceData?.status === 'error'
+                ? 'text-red-700 dark:text-red-300'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            {!dateRangeValidation.valid
+              ? dateRangeValidation.message
+              : validRange && rangeSourceData?.key === validRangeKey && rangeSourceData.status === 'loading'
+                ? 'छनोट गरिएको अवधिको Google Sheets डेटा लोड हुँदैछ...'
+                : validRange && rangeSourceData?.key === validRangeKey && rangeSourceData.status === 'error'
+                  ? `प्रतिवेदन डेटा लोड गर्न सकिएन: ${rangeSourceData.message}`
+                  : validRange && reportExportReady
+                    ? 'छनोट गरिएको अवधि समावेशी रूपमा लागू गरिएको छ।'
+                    : 'मिति अवधि नछानेमा विद्यमान प्रतिवेदन व्यवहार लागू हुन्छ।'}
+          </p>
+        </div>
+
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {[
             {
+              id: 'complaints' as const,
               title: 'उजुरीसम्बन्धी प्रतिवेदन',
-              count: `${latinToDevanagari(complaints.length)} अभिलेख`,
-              desc: 'उजुरी सूची, निर्णय र अवस्थासहितको पूर्ण Excel',
+              count: `${latinToDevanagari(String(centralReports.complaints.recordCount))} अभिलेख`,
+              desc: 'दर्ता, स्थान, निर्णय, शाखा र मासिक फर्छ्यौट विवरण',
               icon: FileSpreadsheet,
-              onExcel: () => exportComplaintsToExcel(complaints, 'NVC_Complaints_Report'),
             },
             {
+              id: 'surveys' as const,
               title: 'सेवाग्राही सर्वेक्षण प्रतिवेदन',
-              count: `${latinToDevanagari(surveys.length)} उत्तरदाता`,
-              desc: 'सन्तुष्टि प्रतिशत र कार्यालयगत सर्वेक्षण विवरण',
+              count: `${latinToDevanagari(String(centralReports.surveys.recordCount))} उत्तरदाता`,
+              desc: 'सम्पूर्ण उत्तर, बहुविकल्पीय विश्लेषण र सन्तुष्टि विवरण',
               icon: ClipboardList,
-              onExcel: handleExportSurveysExcel,
             },
             {
+              id: 'citizen-charter' as const,
               title: 'नागरिक बडापत्र अनुगमन',
-              count: `${latinToDevanagari(charters.length)} अनुगमन`,
-              desc: 'बडापत्र स्पष्टता, समस्या र सुधार निर्देशन',
+              count: `${latinToDevanagari(String(centralReports['citizen-charter'].recordCount))} अनुगमन`,
+              desc: 'प्रश्न, सुविधा, कार्यालयगत दरबन्दी र सुधार निर्देशन',
               icon: ClipboardCheck,
-              onExcel: handleExportChartersExcel,
             },
             {
+              id: 'employee-monitoring' as const,
               title: 'समय/पोशाक अनुगमन प्रतिवेदन',
-              count: `${latinToDevanagari(empMonitoring.length)} अनुगमन`,
-              desc: 'कार्यालयगत समय, पोशाक र अनुपस्थिति कैफियत',
+              count: `${latinToDevanagari(String(centralReports['employee-monitoring'].recordCount))} अनुगमन`,
+              desc: 'कार्यालय तथा कर्मचारीगत कैफियत, दरबन्दी र अनुपालन',
               icon: Clock3,
-              onExcel: handleExportEmpMonitoringExcel,
             },
             {
+              id: 'follow-up' as const,
               title: 'Follow-up तथा कार्य अनुगमन',
-              count: `${latinToDevanagari(followUpItems.length)} निर्देशन`,
-              desc: 'सुधार निर्देशन र कार्यान्वयन अवस्था प्रतिवेदन',
+              count: `${latinToDevanagari(String(centralReports['follow-up'].recordCount))} निर्देशन`,
+              desc: 'सुधार कार्य, जिम्मेवार अधिकृत, अवस्था र परिवर्तन इतिहास',
               icon: Layers,
-              onExcel: handleExportFollowUpExcel,
             },
             {
+              id: 'comparative' as const,
               title: 'तुलनात्मक तथा वार्षिक प्रतिवेदन',
-              count: `आ.व. ${latinToDevanagari(fiscalComparison.currentFiscalLabel)}`,
-              desc: 'चालु र अघिल्लो आ.व. को तुलनात्मक तथ्याङ्क',
+              count: '६ क्षेत्रका सूचक',
+              desc: 'उजुरी, सर्वेक्षण, बडापत्र, अनुगमन र Follow-up को आ.व. तुलना',
               icon: TrendingUp,
-              onExcel: handleExportComparativeExcel,
             },
           ].map((card) => {
             const Icon = card.icon;
@@ -794,19 +844,21 @@ export function ReportsView({
                 <div className="mt-3 flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={card.onExcel}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    onClick={() => handleExportCentralReportExcel(card.id)}
+                    disabled={!reportExportReady}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                   >
                     <Download className="h-3 w-3" />
                     <span>Excel</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => window.print()}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    onClick={() => handleExportCentralReportPdf(card.id)}
+                    disabled={!reportExportReady}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                   >
                     <Printer className="h-3 w-3" />
-                    <span>PDF</span>
+                    <span>PDF / Print</span>
                   </button>
                 </div>
               </div>
@@ -852,10 +904,10 @@ export function ReportsView({
         <div className="mt-4 grid gap-4 xl:grid-cols-2">
           <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
             <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-              {latinToDevanagari(reportYear)} सालमा दर्ता भएका उजुरी
+              {fiscalComplaintRegistration.title}
             </h3>
             <div className="mt-4 grid h-48 grid-cols-12 items-end gap-2 border-b border-slate-200 px-1 dark:border-slate-800">
-              {overview.monthly.map((month) => (
+              {fiscalComplaintRegistration.monthly.map((month) => (
                 <div key={month.label} className="flex h-full flex-col items-center justify-end gap-1">
                   <span className="text-[9px] tabular-nums text-slate-500">
                     {month.total ? latinToDevanagari(month.total) : ''}
@@ -863,7 +915,7 @@ export function ReportsView({
                   <div
                     className="w-full min-w-2 rounded-t bg-blue-700/80"
                     style={{
-                      height: `${Math.max(month.total ? 5 : 1, (month.total / overview.maxMonthly) * 82)}%`,
+                      height: `${Math.max(month.total ? 5 : 1, (month.total / fiscalComplaintRegistration.maxMonthly) * 82)}%`,
                     }}
                     title={`${month.label}: ${latinToDevanagari(month.total)} उजुरी`}
                   />
@@ -871,7 +923,7 @@ export function ReportsView({
               ))}
             </div>
             <div className="mt-1 grid grid-cols-12 gap-2 text-center text-[9px] text-slate-500">
-              {overview.monthly.map((month) => (
+              {fiscalComplaintRegistration.monthly.map((month) => (
                 <span key={month.label} className="truncate">{month.label}</span>
               ))}
             </div>

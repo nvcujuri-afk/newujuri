@@ -57,6 +57,7 @@ interface RawChunk {
   text: string;
   text_integrity_status?: string;
   verification_method?: string;
+  verification_status?: 'verification_pending' | 'verified' | 'rejected';
 }
 
 const NEPALI_DIGITS: Record<string, string> = {
@@ -369,6 +370,13 @@ function rebuildAll() {
         secInfo?.textIntegrityStatus || raw.text_integrity_status || null,
       verification_method:
         secInfo?.verificationMethod || raw.verification_method || null,
+      // New material is searchable immediately, but must be reviewed by an admin
+      // before it can be used as a verified legal source.
+      verification_status:
+        raw.verification_status ||
+        (secInfo?.textIntegrityStatus === 'source_verified' || raw.text_integrity_status === 'source_verified'
+          ? 'verified'
+          : 'verification_pending'),
     };
 
     enrichedLines.push(JSON.stringify(enriched));

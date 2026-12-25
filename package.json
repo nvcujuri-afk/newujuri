@@ -9,6 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "audit:legal-text": "python scripts/auditLegalTextIntegrity.py",
+    "index:legal-pdfs": "python scripts/indexProjectLegalPdfs.py",
     "apply:legal-verifications": "python scripts/applyLegalVerifications.py",
     "ocr:procurement-act": "python scripts/ocrPublicProcurementAct.py",
     "parse:procurement-ocr": "python scripts/parsePublicProcurementOcr.py",

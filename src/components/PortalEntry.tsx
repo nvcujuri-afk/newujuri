@@ -116,7 +116,7 @@ export function PortalEntry({
                 नेपाल सरकार
               </p>
               <h1 className="text-base font-bold tracking-tight text-slate-900 sm:text-lg dark:text-white">
-                राष्ट्रिय सतर्कता केन्द्र — उजुरी व्यवस्थापन प्रणाली
+                राष्ट्रिय सतर्कता केन्द्र — सतर्कता पोर्टल
               </h1>
             </div>
           </div>
@@ -160,10 +160,10 @@ export function PortalEntry({
                 सुशासन, पारदर्शिता र जवाफदेहिताको प्रवर्द्धन
               </p>
               <h2 className="mt-1 text-xl font-bold sm:text-2xl">
-                एकीकृत उजुरी, प्राविधिक परीक्षण तथा अनुगमन ड्यासबोर्ड
+                उजुरी व्यवस्थापन, प्राविधिक परीक्षण तथा अनुगमन ड्यासबोर्ड
               </h2>
               <p className="mt-2 max-w-xl text-xs leading-relaxed text-slate-200 sm:text-sm">
-                उजुरी, हेल्लो सरकार/हटलाइन, प्राविधिक परीक्षण, प्रयोगशाला परीक्षण, छानविन अन्वेषण र समय/पोशाक अनुगमन
+                उजुरी, छानविन/अन्वेषण, प्राविधिक परीक्षण, आयोजना अनुगमन, कार्यालय अनुगमन र सेवाग्राही सर्वेक्षण 
               </p>
             </div>
           </div>
@@ -180,7 +180,7 @@ export function PortalEntry({
                 </p>
               </div>
               <span className="text-xs font-medium text-slate-500 tabular-nums dark:text-slate-400">
-                {latinToDevanagari(ACTIVE_SHAKHA_CODES.length)} सक्रिय शाखा
+                {latinToDevanagari(ACTIVE_SHAKHA_CODES.length)} शाखा
               </span>
             </div>
 

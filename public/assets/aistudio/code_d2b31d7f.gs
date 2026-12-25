@@ -13,6 +13,7 @@ const CONFIG = {
     COMPLAINTS: 'Complaints',
     ONLINE_COMPLAINTS: 'OnlineComplaints',
     PROJECTS: 'Projects',
+    PROJECT_MONITORING: 'ProjectMonitoring',
     TECHNICAL_INSPECTORS: 'TechnicalInspectors',
     TECHNICAL_EXAMINERS: 'TechnicalExaminers',
     EMPLOYEE_MONITORING: 'कर्मचारी_अनुगमन',
@@ -52,7 +53,8 @@ const SURVEY_HEADERS = [
   'santushti_negative', 'satisfaction_flag', 'sujhaw', 'ramro_karyalay',
   'weak_karyalay', 'suchana_hak', 'ujuri_gareko', 'sunuwai_sahabhagi',
   'bikas_janakari', 'bikas_sahabhagi', 'gunastar', 'suchana_pati',
-  'yojana_santushti', 'asantushti_karan_yojana', 'asantushti_karan_other'
+  'yojana_santushti', 'asantushti_karan_yojana', 'asantushti_karan_other',
+  'createdBy', 'shakha', 'mahashakha'
 ];
 
 const CITIZEN_CHARTER_HEADER_ALIASES = {
@@ -991,12 +993,6 @@ function bulkAssignComplaints(params, user) {
   var complaintSheet;
   var historySheet;
   var auditSheet;
-  var originalRows = [];
-  var historyStart = 0;
-  var auditStart = 0;
-  var historyRowsWritten = 0;
-  var auditRowsWritten = 0;
-  var rollbackErrors = [];
   try {
     var users = getSheetData(CONFIG.SHEETS.USERS);
     var target = users.find(function(candidate) {
@@ -1058,6 +1054,28 @@ function bulkAssignComplaints(params, user) {
     });
     if (idIndex < 0) return { success: false, message: 'उजुरी दर्ता नं. को header फेला परेन।' };
 
+    var historyHeaders = [
+      'historyId', 'complaintId', 'previousAssignedTo', 'assignedTo', 'assignedBy',
+      'assignedAt', 'mahashakha', 'shakha', 'assignmentRemarks', 'deadline',
+      'instructions', 'assignmentType', 'recordedAt'
+    ];
+    historySheet = ensureHistorySheet(CONFIG.SHEETS.ASSIGNMENT_HISTORY, historyHeaders);
+    if (!historySheet) throw new Error('ComplaintAssignmentHistory sheet could not be opened');
+    var historyColumnCount = historySheet.getLastColumn();
+    var historyHeadersExisting = historySheet.getRange(1, 1, 1, historyColumnCount).getValues()[0];
+    var historyComplaintIndex = historyHeadersExisting.findIndex(function(header) {
+      return ['complaintid', 'complaint id', 'id', 'उजुरी दर्ता नं'].indexOf(normalizeKey(header)) !== -1;
+    });
+    var historyOfficerIndex = historyHeadersExisting.findIndex(function(header) {
+      return ['assignedto', 'assigned_to', 'अधिकृत'].indexOf(normalizeKey(header)) !== -1;
+    });
+    if (historyComplaintIndex < 0 || historyOfficerIndex < 0) {
+      throw new Error('ComplaintAssignmentHistory मा complaintId वा assignedTo header फेला परेन।');
+    }
+    var existingHistory = historySheet.getLastRow() > 1
+      ? historySheet.getRange(2, 1, historySheet.getLastRow() - 1, historyColumnCount).getValues()
+      : [];
+
     var dataStart = 2;
     var dataCount = complaintSheet.getLastRow() - 1;
     var data = complaintSheet.getRange(dataStart, 1, dataCount, lastColumn).getValues();
@@ -1090,28 +1108,63 @@ function bulkAssignComplaints(params, user) {
     var deadline = String(params.deadline || '').trim();
     var remarks = String(params.remarks || '').trim();
     var instructions = String(params.instructions || '').trim();
-    var updates = [];
+    var assignments = [];
+    var duplicates = [];
     var failures = [];
+    var warnings = [];
+    var targetIdentityTokens = [targetUsername, getRecordValue(target, ['id']), getRecordValue(target, ['employeeId', 'employee_id'])]
+      .map(function(value) { return String(value || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase(); })
+      .filter(Boolean);
+    var matchesTargetOfficer = function(value) {
+      var normalized = String(value || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+      var candidates = normalized.split(/[\/|()]+/).map(function(part) { return part.trim(); }).filter(Boolean);
+      return targetIdentityTokens.indexOf(normalized) !== -1 ||
+        candidates.some(function(candidate) { return targetIdentityTokens.indexOf(candidate) !== -1; });
+    };
+    var historyAssignmentKeys = new Set();
+    existingHistory.forEach(function(row) {
+      var complaintId = String(row[historyComplaintIndex] || '').trim();
+      if (complaintId && matchesTargetOfficer(row[historyOfficerIndex])) {
+        historyAssignmentKeys.add(complaintId);
+      }
+    });
+    var hasAssignmentHistory = function(id) {
+      return historyAssignmentKeys.has(id);
+    };
+    var makeDetail = function(id, error) {
+      return {
+        complaintId: id,
+        registrationNumber: id,
+        assignedTo: targetUsername,
+        officerName: String(getRecordValue(target, ['name']) || targetUsername),
+        error: error
+      };
+    };
 
     ids.forEach(function(id) {
       var found = rowById.get(id);
       if (!found) {
-        failures.push(id + ': उजुरी फेला परेन');
+        failures.push(makeDetail(id, 'उजुरी फेला परेन।'));
         return;
       }
       var complaintObject = {};
       headers.forEach(function(header, index) { complaintObject[normalizeKey(header)] = found.row[index]; });
       if (!recordMatchesUser(complaintObject, user)) {
-        failures.push(id + ': आफ्नो पहुँच क्षेत्रबाहिरको उजुरी');
+        failures.push(makeDetail(id, 'आफ्नो पहुँच क्षेत्रबाहिरको उजुरी।'));
         return;
       }
+
       var previousOfficer = String(found.row[columns.assignedTo] || '').trim();
       var previousStatus = String(found.row[columns.assignmentStatus] || '').trim().toLowerCase();
-      if (previousOfficer.toLowerCase() === targetUsername.toLowerCase() && previousStatus !== 'transferred' &&
-          previousStatus !== 'completed' && previousStatus !== 'cancelled') {
-        failures.push(id + ': यो अधिकृतलाई पहिले नै सक्रिय रूपमा Assign गरिएको छ');
+      var currentlyAssignedToTarget = matchesTargetOfficer(previousOfficer) &&
+        previousStatus !== 'transferred' && previousStatus !== 'completed' && previousStatus !== 'cancelled';
+      if (hasAssignmentHistory(id) || currentlyAssignedToTarget) {
+        var duplicate = makeDetail(id, '');
+        duplicate.message = 'यो उजुरी सम्बन्धित अधिकृतलाई पहिलेनै assign भइसकेको छ।';
+        duplicates.push(duplicate);
         return;
       }
+
       var nextRow = found.row.slice();
       nextRow[columns.assignedTo] = targetUsername;
       nextRow[columns.assignedBy] = String(user.username || '');
@@ -1125,140 +1178,132 @@ function bulkAssignComplaints(params, user) {
       nextRow[columns.mahashakha] = targetDivision;
       nextRow[columns.updatedBy] = String(user.username || '');
       nextRow[columns.updatedAt] = now;
-      updates.push({
-        id: id,
-        rowNumber: found.sheetRow,
-        original: found.row,
-        next: nextRow,
-        previousOfficer: previousOfficer
-      });
-    });
-    if (failures.length) {
-      return {
-        success: false,
-        message: 'कुनै उजुरी Assign भएन। ' + failures.join(' । '),
-        errors: failures
-      };
-    }
 
-    updates.forEach(function(update) {
-      originalRows.push(update);
-      complaintSheet.getRange(update.rowNumber, 1, 1, lastColumn).setValues([update.next]);
-    });
-    SpreadsheetApp.flush();
+      var rowSaved = false;
+      try {
+        complaintSheet.getRange(found.sheetRow, 1, 1, lastColumn).setValues([nextRow]);
+        SpreadsheetApp.flush();
+        rowSaved = true;
 
-    var historyHeaders = [
-      'historyId', 'complaintId', 'previousAssignedTo', 'assignedTo', 'assignedBy',
-      'assignedAt', 'mahashakha', 'shakha', 'assignmentRemarks', 'deadline',
-      'instructions', 'assignmentType', 'recordedAt'
-    ];
-    historySheet = getSheet(CONFIG.SHEETS.ASSIGNMENT_HISTORY, historyHeaders);
-    var historyLastColumn = historySheet.getLastColumn();
-    var existingHistoryHeaders = historyLastColumn
-      ? historySheet.getRange(1, 1, 1, historyLastColumn).getValues()[0]
-      : [];
-    var missingHistoryHeaders = historyHeaders.filter(function(header) {
-      return !existingHistoryHeaders.some(function(existing) { return normalizeKey(existing) === normalizeKey(header); });
-    });
-    if (!existingHistoryHeaders.length) {
-      historySheet.getRange(1, 1, 1, historyHeaders.length).setValues([historyHeaders]);
-      existingHistoryHeaders = historyHeaders.slice();
-    } else if (missingHistoryHeaders.length) {
-      historySheet.getRange(1, historyLastColumn + 1, 1, missingHistoryHeaders.length).setValues([missingHistoryHeaders]);
-      existingHistoryHeaders = existingHistoryHeaders.concat(missingHistoryHeaders);
-    }
-    historySheet.getRange(1, 1, 1, existingHistoryHeaders.length).setFontWeight('bold');
-    historyStart = historySheet.getLastRow() + 1;
-    var historyRows = updates.map(function(update) {
-      var values = {
-        historyId: Utilities.getUuid(),
-        complaintId: update.id,
-        previousAssignedTo: update.previousOfficer,
-        assignedTo: targetUsername,
-        assignedBy: String(user.username || ''),
-        assignedAt: assignedAt,
-        mahashakha: targetDivision,
-        shakha: targetBranch,
-        assignmentRemarks: remarks,
-        deadline: deadline,
-        instructions: instructions,
-        assignmentType: 'bulk',
-        recordedAt: now
-      };
-      return existingHistoryHeaders.map(function(header) {
-        var key = Object.keys(values).find(function(candidate) { return normalizeKey(candidate) === normalizeKey(header); });
-        return key ? values[key] : '';
-      });
-    });
-    if (historyStart + historyRows.length - 1 > historySheet.getMaxRows()) {
-      historySheet.insertRowsAfter(historySheet.getMaxRows(), historyStart + historyRows.length - 1 - historySheet.getMaxRows());
-    }
-    historySheet.getRange(historyStart, 1, historyRows.length, existingHistoryHeaders.length).setValues(historyRows);
-    historyRowsWritten = historyRows.length;
-
-    auditSheet = getAuditLogSheet();
-    auditStart = auditSheet.getLastRow() + 1;
-    var auditRows = updates.map(function(update) {
-      var result = JSON.stringify({
-          previousAssignedTo: update.previousOfficer,
+        var historyResult = appendHistoryObjects(historySheet, [{
+          historyId: Utilities.getUuid(),
+          complaintId: id,
+          previousAssignedTo: previousOfficer,
           assignedTo: targetUsername,
           assignedBy: String(user.username || ''),
           assignedAt: assignedAt,
-          remarks: remarks,
+          mahashakha: targetDivision,
+          shakha: targetBranch,
+          assignmentRemarks: remarks,
           deadline: deadline,
-          assignmentType: 'bulk'
+          instructions: instructions,
+          assignmentType: 'bulk',
+          recordedAt: now
+        }]);
+        if (historyResult.count !== 1) throw new Error('Assignment history record was not saved.');
+        SpreadsheetApp.flush();
+        assignments.push({
+          complaintId: id,
+          registrationNumber: id,
+          assignedTo: targetUsername,
+          officerName: String(getRecordValue(target, ['name']) || targetUsername)
         });
-      var auditValues = {
-        id: Utilities.getUuid(),
-        timestamp: now,
-        username: String(user.username || ''),
-        name: String(user.name || ''),
-        role: String(user.role || ''),
-        mahashakha: String(user.mahashakha || ''),
-        shakha: String(user.shakha || ''),
-        action: 'bulkAssignComplaint',
-        recordId: update.id,
-        result: result
-      };
-      return AUDIT_LOG_HEADERS.map(function(header) {
-        var key = Object.keys(auditValues).find(function(candidate) {
-          return normalizeKey(candidate) === normalizeKey(header);
-        });
-        return key ? auditValues[key] : '';
-      });
-    });
-    if (auditStart + auditRows.length - 1 > auditSheet.getMaxRows()) {
-      auditSheet.insertRowsAfter(auditSheet.getMaxRows(), auditStart + auditRows.length - 1 - auditSheet.getMaxRows());
-    }
-    auditSheet.getRange(auditStart, 1, auditRows.length, AUDIT_LOG_HEADERS.length).setValues(auditRows);
-    auditRowsWritten = auditRows.length;
+        historyAssignmentKeys.add(id);
 
-    try { CacheService.getScriptCache().remove('nvc_counts_v1'); } catch (e) {}
-    SpreadsheetApp.flush();
+        try {
+          auditSheet = getAuditLogSheet();
+          var auditData = JSON.stringify({
+            previousAssignedTo: previousOfficer,
+            assignedTo: targetUsername,
+            assignedBy: String(user.username || ''),
+            assignedAt: assignedAt,
+            remarks: remarks,
+            deadline: deadline,
+            assignmentType: 'bulk'
+          });
+          var auditValues = {
+            id: Utilities.getUuid(),
+            timestamp: now,
+            username: String(user.username || ''),
+            name: String(user.name || ''),
+            role: String(user.role || ''),
+            mahashakha: String(user.mahashakha || ''),
+            shakha: String(user.shakha || ''),
+            action: 'bulkAssignComplaint',
+            recordId: id,
+            result: auditData
+          };
+          var auditRow = AUDIT_LOG_HEADERS.map(function(header) {
+            var key = Object.keys(auditValues).find(function(candidate) {
+              return normalizeKey(candidate) === normalizeKey(header);
+            });
+            return key ? auditValues[key] : '';
+          });
+          var auditRowNumber = auditSheet.getLastRow() + 1;
+          if (auditRowNumber > auditSheet.getMaxRows()) {
+            auditSheet.insertRowsAfter(auditSheet.getMaxRows(), auditRowNumber - auditSheet.getMaxRows());
+          }
+          auditSheet.getRange(auditRowNumber, 1, 1, auditRow.length).setValues([auditRow]);
+          SpreadsheetApp.flush();
+        } catch (auditError) {
+          console.error('Bulk assignment audit log failed for complaint ' + id + ':', auditError);
+          warnings.push(makeDetail(id, 'Assignment सफल भयो तर Audit Log सुरक्षित गर्न सकिएन: ' + String(auditError)));
+        }
+      } catch (error) {
+        if (rowSaved) {
+          try {
+            complaintSheet.getRange(found.sheetRow, 1, 1, found.row.length).setValues([found.row]);
+            SpreadsheetApp.flush();
+          } catch (rollbackError) {
+            error = new Error(String(error) + ' । उजुरीको पुरानो विवरण पुनर्स्थापना भएन: ' + String(rollbackError));
+          }
+        }
+        console.error('Bulk assignment failed for complaint ' + id + ':', error);
+        failures.push(makeDetail(id, String(error)));
+      }
+    });
+
+    try {
+      CacheService.getScriptCache().remove('nvc_counts_v1');
+      SpreadsheetApp.flush();
+    } catch (cacheError) {
+      console.error('Bulk assignment cache refresh failed:', cacheError);
+    }
+    var summaryMessage = ids.length === duplicates.length && failures.length === 0
+      ? 'चयन गरिएका सबै उजुरी सम्बन्धित अधिकृतलाई पहिलेनै assign भइसकेका छन्। नयाँ Assignment गर्नुपर्ने उजुरी भेटिएन।'
+      : ids.length + ' मध्ये ' + assignments.length + ' वटा उजुरी Assign भए, ' +
+        duplicates.length + ' वटा Duplicate Skip भए र ' + failures.length + ' वटा असफल भए।';
     return {
-      success: true,
-      count: updates.length,
-      message: updates.length + ' वटा उजुरी सफलतापूर्वक सम्बन्धित अधिकृतलाई जिम्मेवारी प्रदान गरियो।'
+      success: failures.length === 0,
+      count: assignments.length,
+      message: summaryMessage,
+      data: {
+        success: failures.length === 0,
+        requested: ids.length,
+        count: assignments.length,
+        assignments: assignments,
+        duplicates: duplicates,
+        errors: failures,
+        warnings: warnings,
+        message: summaryMessage
+      }
     };
   } catch (error) {
-    originalRows.forEach(function(update) {
-      try { complaintSheet.getRange(update.rowNumber, 1, 1, update.original.length).setValues([update.original]); }
-      catch (rollbackError) { rollbackErrors.push('उजुरी ' + update.id + ': ' + String(rollbackError)); }
-    });
-    if (historyRowsWritten && historySheet) {
-      try { historySheet.deleteRows(historyStart, historyRowsWritten); }
-      catch (rollbackError) { rollbackErrors.push('Assignment history: ' + String(rollbackError)); }
-    }
-    if (auditRowsWritten && auditSheet) {
-      try { auditSheet.deleteRows(auditStart, auditRowsWritten); }
-      catch (rollbackError) { rollbackErrors.push('Audit log: ' + String(rollbackError)); }
-    }
     console.error('Bulk complaint assignment failed:', error);
     return {
       success: false,
-      message: rollbackErrors.length
-        ? 'सामूहिक Assignment असफल भयो र सबै परिवर्तन फिर्ता हुन सकेनन्। तुरुन्त एडमिनलाई सम्पर्क गर्नुहोस्। ' + rollbackErrors.join(' । ')
-        : 'सामूहिक Assignment पूरा भएन; परिवर्तनहरू फिर्ता गरियो। ' + String(error)
+      count: 0,
+      message: 'सामूहिक Assignment प्रक्रिया सुरु गर्न सकिएन: ' + String(error),
+      data: {
+        success: false,
+        requested: ids.length,
+        count: 0,
+        assignments: [],
+        duplicates: [],
+        errors: [{ complaintId: '', registrationNumber: '', error: String(error) }],
+        warnings: [],
+        message: 'सामूहिक Assignment प्रक्रिया सुरु गर्न सकिएन: ' + String(error)
+      }
     };
   } finally {
     lock.releaseLock();
@@ -1343,11 +1388,173 @@ function getScopedSheetData(sheetName, user) {
   return user && user.role === 'admin' ? rows : rows.filter(row => recordMatchesUser(row, user));
 }
 
+function centralReportDateValue(value) {
+  if (value === undefined || value === null || value === '') return null;
+  if (value instanceof Date) {
+    if (isNaN(value.getTime())) return null;
+    return {
+      ad: Utilities.formatDate(value, 'GMT+05:45', 'yyyy-MM-dd'),
+      bs: ''
+    };
+  }
+  if (typeof value === 'number' && isFinite(value)) {
+    if (value < 20000 || value >= 80000) return null;
+    var serialDate = new Date(Date.UTC(1899, 11, 30) + Math.floor(value) * 86400000);
+    return {
+      ad: Utilities.formatDate(serialDate, 'GMT', 'yyyy-MM-dd'),
+      bs: ''
+    };
+  }
+
+  var raw = String(value).normalize('NFC').trim();
+  var digits = {
+    '०': '0', '१': '1', '२': '2', '३': '3', '४': '4',
+    '५': '5', '६': '6', '७': '7', '८': '8', '९': '9'
+  };
+  raw = raw.replace(/[०-९]/g, function(digit) { return digits[digit]; });
+  var dateText = raw.split(/[T ]/)[0];
+  var parts = dateText.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (!parts) {
+    var dayFirst = dateText.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+    if (dayFirst) parts = [dayFirst[0], dayFirst[3], dayFirst[2], dayFirst[1]];
+  }
+  if (parts) {
+    var year = Number(parts[1]);
+    var month = Number(parts[2]);
+    var day = Number(parts[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 32) return null;
+    var normalized = year + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+    if (year >= 2050) return { bs: normalized, ad: '' };
+    if (year >= 1900) {
+      var adDate = new Date(Date.UTC(year, month - 1, day));
+      if (adDate.getUTCFullYear() !== year || adDate.getUTCMonth() !== month - 1 || adDate.getUTCDate() !== day) {
+        return null;
+      }
+      return { ad: normalized, bs: '' };
+    }
+    return null;
+  }
+
+  var namedDate = raw.match(/^(\d{4})\s+([^\d\s]+)\s+(\d{1,2})$/u);
+  if (namedDate) {
+    var monthNames = {
+      'बैशाख': 1, 'वैशाख': 1, 'जेठ': 2, 'असार': 3, 'साउन': 4, 'श्रावण': 4,
+      'भदौ': 5, 'भाद्र': 5, 'असोज': 6, 'कार्तिक': 7, 'कात्तिक': 7,
+      'मंसिर': 8, 'मार्ग': 8, 'पुष': 9, 'पौष': 9, 'माघ': 10,
+      'फागुन': 11, 'फाल्गुन': 11, 'चैत': 12, 'चैत्र': 12
+    };
+    var namedMonth = monthNames[namedDate[2].replace(/\u200c|\u200d/g, '')];
+    var namedDay = Number(namedDate[3]);
+    if (!namedMonth || namedDay < 1 || namedDay > 32) return null;
+    return {
+      bs: namedDate[1] + '-' + String(namedMonth).padStart(2, '0') + '-' + String(namedDay).padStart(2, '0'),
+      ad: ''
+    };
+  }
+
+  var parsedDate = new Date(raw);
+  if (!isNaN(parsedDate.getTime())) {
+    return {
+      ad: Utilities.formatDate(parsedDate, 'GMT+05:45', 'yyyy-MM-dd'),
+      bs: ''
+    };
+  }
+  return null;
+}
+
+function isCentralReportDateInRange(value, range) {
+  var parsed = centralReportDateValue(value);
+  if (!parsed) return false;
+  if (parsed.bs) return parsed.bs >= range.from && parsed.bs <= range.to;
+  return Boolean(parsed.ad && parsed.ad >= range.fromAD && parsed.ad <= range.toAD);
+}
+
+function getCentralReportSourceData(params, user) {
+  var from = String(params.dateFrom || '').trim();
+  var to = String(params.dateTo || '').trim();
+  var fromAD = String(params.dateFromAD || '').trim();
+  var toAD = String(params.dateToAD || '').trim();
+  if (!/^20\d{2}-\d{2}-\d{2}$/.test(from) || !/^20\d{2}-\d{2}-\d{2}$/.test(to) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(fromAD) || !/^\d{4}-\d{2}-\d{2}$/.test(toAD) || from > to) {
+    return { success: false, message: 'प्रतिवेदनका लागि मान्य वि.सं. मिति अवधि आवश्यक छ।' };
+  }
+  var range = { from: from, to: to, fromAD: fromAD, toAD: toAD };
+  var inRange = function(value) { return isCentralReportDateInRange(value, range); };
+  var charterSheetResult = getCitizenCharterSheetForMutation();
+  if (!charterSheetResult.success) return charterSheetResult;
+  var surveySheetResult = getSurveySheetForMutation();
+  if (!surveySheetResult.success) return surveySheetResult;
+  var complaints = getScopedSheetData(CONFIG.SHEETS.COMPLAINTS, user).filter(function(record) {
+    return inRange(getRecordValue(record, ['date', 'दर्ता मिति', 'दर्ता मिति नेपाली', 'dateNepali', 'entryDate', 'createdAt'])) ||
+      inRange(getRecordValue(record, ['decisionDate', 'निर्णय मिति', 'disposedAt']));
+  });
+  var surveys = getScopedSheetData(CONFIG.SHEETS.SURVEY, user).filter(function(record) {
+    return inRange(getRecordValue(record, ['survey_date', 'surveyDate', 'सर्वेक्षण मिति', 'Survey Date']));
+  });
+  var charters = getScopedSheetData(CONFIG.SHEETS.CITIZEN_CHARTER, user).filter(function(record) {
+    return inRange(getRecordValue(record, ['m_date', 'monitoring_date', 'अनुगमन मिति', 'Monitoring Date', 'मिति']));
+  });
+  var employeeMain = getScopedSheetData(CONFIG.SHEETS.EMPLOYEE_MONITORING, user).filter(function(record) {
+    return inRange(getRecordValue(record, ['date', 'मिति', 'अनुगमन मिति', 'अनुगमनमिति', 'monitoring_date']));
+  });
+  var employeeIds = new Set(employeeMain.map(function(record) {
+    return String(record.id || record.ID || '');
+  }));
+  var employeeItems = getSheetData(CONFIG.SHEETS.EMPLOYEE_MONITORING_ITEMS).filter(function(item) {
+    return employeeIds.has(String(item.monitoringid || ''));
+  });
+  var empMonitoring = employeeMain.map(function(parent) {
+    var id = String(parent.id || parent.ID || '');
+    parent.uniformEmployees = employeeItems.filter(function(item) {
+      return String(item.monitoringid) === id && item.type === 'uniform';
+    });
+    parent.timeEmployees = employeeItems.filter(function(item) {
+      return String(item.monitoringid) === id && item.type === 'time';
+    });
+    parent.previousAbsenceEmployees = employeeItems.filter(function(item) {
+      return String(item.monitoringid) === id && item.type === 'previous_absence';
+    });
+    var notFoundItems = employeeItems.filter(function(item) {
+      return String(item.monitoringid) === id && item.type === 'not_found';
+    });
+    parent.notFoundViolationCount = parent['कार्यकक्षमा_नभेटिएका_गणना'] || notFoundItems.length;
+    parent.notFoundEmployees = notFoundItems.length
+      ? notFoundItems
+      : (parent['कार्यकक्षमा_नभेटिएका_कर्मचारीहरु'] || []);
+    return parent;
+  });
+  var projects = getScopedSheetData(CONFIG.SHEETS.PROJECTS, user).filter(function(record) {
+    return inRange(getRecordValue(record, ['inspection_date', 'निरीक्षण मिति']));
+  });
+
+  return {
+    success: true,
+    data: {
+      complaints: complaints,
+      surveys: surveys,
+      charters: charters,
+      empMonitoring: empMonitoring,
+      projects: projects
+    }
+  };
+}
+
+function canAccessProjectMonitoring(user) {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const technicalDivision = 'प्राविधिक परीक्षण तथा अनुगमन महाशाखा';
+  return canonicalAccessDivision(user.mahashakha) === technicalDivision ||
+    getParentDivisionForBranch(user.shakha) === technicalDivision;
+}
+
 function getActionSheet(action) {
   const map = {
     getComplaints: CONFIG.SHEETS.COMPLAINTS,
     getOnlineComplaints: CONFIG.SHEETS.ONLINE_COMPLAINTS,
     getProjects: CONFIG.SHEETS.PROJECTS,
+    saveProjectMonitoring: CONFIG.SHEETS.PROJECT_MONITORING,
+    updateProjectMonitoring: CONFIG.SHEETS.PROJECT_MONITORING,
+    deleteProjectMonitoring: CONFIG.SHEETS.PROJECT_MONITORING,
     getTechnicalInspectors: CONFIG.SHEETS.TECHNICAL_INSPECTORS,
     getTechnicalExaminers: CONFIG.SHEETS.TECHNICAL_EXAMINERS,
     getEmployeeMonitoring: CONFIG.SHEETS.EMPLOYEE_MONITORING,
@@ -1395,7 +1602,75 @@ function getActionSheet(action) {
 
 function authorizeDataMutation(action, params, user) {
   const sheetName = getActionSheet(action);
-  if (!sheetName || user.role === 'admin') return { allowed: true };
+  if (!sheetName) return { allowed: true };
+  if (sheetName === CONFIG.SHEETS.PROJECT_MONITORING) {
+    const technicalDivision = 'प्राविधिक परीक्षण तथा अनुगमन महाशाखा';
+    const userDivision = canonicalAccessDivision(user.mahashakha);
+    const userBranch = canonicalAccessBranch(user.shakha);
+    const isTechnicalUser = canAccessProjectMonitoring(user);
+    if (!isTechnicalUser) {
+      return { allowed: false, message: 'प्राविधिक महाशाखाको आयोजना अनुगमनमा पहुँच अनुमति छैन।' };
+    }
+
+    const suppliedId = params.id || params.monitoring_id || '';
+    const existing = suppliedId
+      ? getSheetData(sheetName).find(row =>
+          String(row[normalizeKey('monitoring_id')] || row[normalizeKey('id')] || '') === String(suppliedId)
+        )
+      : null;
+    if (existing && !recordMatchesUser(existing, user)) {
+      return { allowed: false, message: 'यो आयोजना अनुगमन अभिलेखमा पहुँच अनुमति छैन।' };
+    }
+
+    const candidate = Object.assign({}, existing || {}, params);
+    const requestedBranch = canonicalAccessBranch(getRecordValue(candidate, ['shakha', 'branch']));
+    if (user.role === 'admin') {
+      if (requestedBranch && getParentDivisionForBranch(requestedBranch) !== technicalDivision) {
+        return { allowed: false, message: 'प्राविधिक महाशाखाभित्रको शाखा मात्र छान्नुहोस्।' };
+      }
+      candidate.shakha = requestedBranch;
+      candidate.mahashakha = technicalDivision;
+      candidate.createdBy = getRecordValue(existing, ['createdBy', 'created_by']) || user.username;
+      candidate.assignedTo = getRecordValue(existing, ['assignedTo', 'assigned_to']);
+    } else if (user.role === 'shakha') {
+      candidate.shakha = userBranch;
+      candidate.mahashakha = technicalDivision;
+      candidate.createdBy = getRecordValue(existing, ['createdBy', 'created_by']) || user.username;
+      candidate.assignedTo = getRecordValue(existing, ['assignedTo', 'assigned_to']);
+    } else if (user.role === 'mahashakha') {
+      if (requestedBranch && getParentDivisionForBranch(requestedBranch) !== userDivision) {
+        return { allowed: false, message: 'आफ्नो महाशाखाभित्रको शाखा मात्र छान्नुहोस्।' };
+      }
+      candidate.shakha = requestedBranch || '';
+      candidate.mahashakha = userDivision;
+      candidate.createdBy = getRecordValue(existing, ['createdBy', 'created_by']) || user.username;
+      candidate.assignedTo = getRecordValue(existing, ['assignedTo', 'assigned_to']);
+    } else if (user.role === 'officer') {
+      candidate.shakha = userBranch && getParentDivisionForBranch(userBranch) === technicalDivision
+        ? userBranch
+        : '';
+      candidate.mahashakha = technicalDivision;
+      candidate.assignedTo = user.username;
+      candidate.createdBy = getRecordValue(existing, ['createdBy', 'created_by']) || user.username;
+    } else {
+      return { allowed: false, message: 'यो कार्यका लागि अनुमति छैन।' };
+    }
+
+    if (candidate.shakha && getParentDivisionForBranch(candidate.shakha) !== technicalDivision) {
+      return { allowed: false, message: 'प्राविधिक महाशाखाभित्रको शाखा मात्र छान्नुहोस्।' };
+    }
+    if (!recordMatchesUser(candidate, user)) {
+      return { allowed: false, message: 'आफ्नो महाशाखा वा शाखाको आयोजना अनुगमन मात्र परिवर्तन गर्न सकिन्छ।' };
+    }
+    params.shakha = candidate.shakha || '';
+    params.mahashakha = technicalDivision;
+    params.createdBy = candidate.createdBy || user.username;
+    params.updatedBy = user.username;
+    params.updated_at = new Date().toISOString();
+    params.assignedTo = candidate.assignedTo || '';
+    return { allowed: true };
+  }
+  if (user.role === 'admin') return { allowed: true };
   if (
     sheetName === CONFIG.SHEETS.SURVEY &&
     (action === 'updateSurveyV2' || action === 'deleteSurveyV2')
@@ -2341,11 +2616,6 @@ function saveSurveyRecord(params, requireExisting) {
   if (!validatedRecord.success) return validatedRecord;
   const sheet = validatedSheet.sheet;
   const timestamp = validatedRecord.timestamp;
-  const rowValues = SURVEY_HEADERS.map(header =>
-    header === 'timestamp'
-      ? timestamp
-      : String(params[header] === undefined || params[header] === null ? '' : params[header])
-  );
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -2358,6 +2628,35 @@ function saveSurveyRecord(params, requireExisting) {
       return { success: false, message: 'Survey record not found.' };
     }
     const rowNumber = existingIndex >= 0 ? existingIndex + 2 : lastRow + 1;
+    const actor = params.__currentUser || {};
+    const existingMetadata = {};
+    if (existingIndex >= 0) {
+      const sheetHeaders = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
+      const existingValues = sheet.getRange(rowNumber, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
+      ['createdBy', 'shakha', 'mahashakha'].forEach(header => {
+        const columnIndex = sheetHeaders.indexOf(header);
+        existingMetadata[header] = columnIndex >= 0 ? String(existingValues[columnIndex] || '').trim() : '';
+      });
+    }
+    const ownership = actor.role === 'admin'
+      ? {
+          createdBy: existingMetadata.createdBy || String(actor.username || ''),
+          shakha: existingMetadata.shakha || '',
+          mahashakha: existingMetadata.mahashakha || ''
+        }
+      : {
+          createdBy: existingMetadata.createdBy || String(actor.username || ''),
+          shakha: existingMetadata.shakha || (actor.role === 'shakha' ? String(actor.shakha || '') : ''),
+          mahashakha: existingMetadata.mahashakha || (actor.role === 'mahashakha' || actor.role === 'shakha'
+            ? String(actor.mahashakha || '')
+            : ''
+          )
+        };
+    const rowValues = SURVEY_HEADERS.map(header => {
+      if (header === 'timestamp') return timestamp;
+      if (Object.prototype.hasOwnProperty.call(ownership, header)) return ownership[header];
+      return String(params[header] === undefined || params[header] === null ? '' : params[header]);
+    });
     const writeResult = writeStructuredRecordAndVerify(
       sheet,
       SURVEY_HEADERS,
@@ -2617,7 +2916,7 @@ function appendAuditLog(user, action, result, params) {
   try {
     const sheet = getAuditLogSheet();
     const recordId = params && (
-      params.id || params.username || params.project_id || params.notification_id ||
+      params.id || params.username || params.project_id || params.monitoring_id || params.notification_id ||
       params['उजुरी दर्ता नं'] || params.complaintRegNo
     );
     sheet.appendRow([
@@ -2992,6 +3291,8 @@ function saveToSheet(sheetName, data, idColumn = 'उजुरी दर्त�
   const isComplaintSheet = normalizeKey(sheetName) === normalizeKey(CONFIG.SHEETS.COMPLAINTS);
   const isOnlineComplaintsSheet = normalizeKey(sheetName) === normalizeKey(CONFIG.SHEETS.ONLINE_COMPLAINTS);
   const isProjectSheet = normalizeKey(sheetName) === normalizeKey(CONFIG.SHEETS.PROJECTS);
+  const isProjectMonitoringSheet =
+    normalizeKey(sheetName) === normalizeKey(CONFIG.SHEETS.PROJECT_MONITORING);
   
   if (!idValue && isComplaintSheet) {
     idValue = generateComplaintId();
@@ -3010,6 +3311,13 @@ function saveToSheet(sheetName, data, idColumn = 'उजुरी दर्त�
   if (!idValue && isProjectSheet) {
     idValue = generateProjectId();
     incoming[idColumn] = idValue;
+    incoming.id = idValue;
+  }
+
+  if (!idValue && isProjectMonitoringSheet) {
+    idValue = 'PM-' + String(new Date().getTime());
+    incoming[idColumn] = idValue;
+    incoming.monitoring_id = idValue;
     incoming.id = idValue;
   }
 
@@ -3335,6 +3643,10 @@ function doGet(e) {
         }
         break;
 
+      case 'getCentralReportSourceData':
+        response = getCentralReportSourceData(params, sessionUser);
+        break;
+
       case 'getOnlineComplaints':
         {
           log('getOnlineComplaints - Fetching data from sheet: ' + CONFIG.SHEETS.ONLINE_COMPLAINTS);
@@ -3487,6 +3799,27 @@ function doGet(e) {
         response = deleteFromSheet(CONFIG.SHEETS.PROJECTS, params.id, 'project_id');
         break;
 
+      case 'getProjectMonitoring':
+        if (!canAccessProjectMonitoring(sessionUser)) {
+          response = { success: false, message: 'प्राविधिक महाशाखाको आयोजना अनुगमनमा पहुँच अनुमति छैन।' };
+        } else {
+          ensureProjectMonitoringSheet();
+          response = {
+            success: true,
+            data: getScopedSheetData(CONFIG.SHEETS.PROJECT_MONITORING, sessionUser)
+          };
+        }
+        break;
+      case 'saveProjectMonitoring':
+      case 'updateProjectMonitoring':
+        response = ensureProjectMonitoringSheet()
+          ? saveToSheet(CONFIG.SHEETS.PROJECT_MONITORING, params, 'monitoring_id')
+          : { success: false, message: 'ProjectMonitoring sheet could not be opened.' };
+        break;
+      case 'deleteProjectMonitoring':
+        response = deleteFromSheet(CONFIG.SHEETS.PROJECT_MONITORING, params.id, 'monitoring_id');
+        break;
+
       case 'getTechnicalInspectors':
         response = { success: true, data: getScopedSheetData(CONFIG.SHEETS.TECHNICAL_INSPECTORS, sessionUser) };
         break;
@@ -3563,7 +3896,7 @@ function doGet(e) {
       case 'getSurvey': {
         const sheetResult = getSurveySheetForMutation();
         response = sheetResult.success
-          ? { success: true, data: getSheetData(CONFIG.SHEETS.SURVEY) }
+          ? { success: true, data: getScopedSheetData(CONFIG.SHEETS.SURVEY, params.__currentUser) }
           : sheetResult;
         break;
       }
@@ -3872,6 +4205,7 @@ function setupSheets() {
       'status','assignedShakha','assignedShakhaCode','assignedDate','instructions','remarks','created_at','updated_at'
     ]},
     { name: CONFIG.SHEETS.PROJECTS, headers: ['project_id','project_name','organization','inspection_date','non_compliances','improvement_letter_date','improvement_info','status','remarks','shakha','created_by','created_at'] },
+    { name: CONFIG.SHEETS.PROJECT_MONITORING, headers: getProjectMonitoringHeaders() },
     { name: CONFIG.SHEETS.TECHNICAL_INSPECTORS, headers: ['inspector_id','name','qualification','experience','specialization','contact','email','shakha','status','created_by','created_at'] },
     { name: CONFIG.SHEETS.TECHNICAL_EXAMINERS, headers: ['id','प्राविधिक परीक्षकको नाम','NEC दर्ता नं.','प्राविधिक परीक्षक तालिम लिएको वर्ष','प्राविधिक परीक्षक प्रमाणपत्र नं.','प्राविधिक परीक्षण गरेका आयोजना','कैफियत','shakha','createdBy','createdAt'] },
     { name: CONFIG.SHEETS.EMPLOYEE_MONITORING, headers: getEmployeeMonitoringHeaders() },
@@ -4650,6 +4984,82 @@ function deleteNotice(noticeId) {
 
 function getLaboratoryTestHeaders() {
   return ['id','नमूना नं','नमूना प्राप्त मिति','परीक्षण अनुरोधकर्ता','आयोजनाको नाम','मन्त्रालय/निकाय','परीक्षण गर्ने सामग्री','परीक्षण गरिएको मिति','परीक्षण विधि','परीक्षण गर्ने उपकरण','परीक्षण नतीजा','कैफियत','सिर्जना गर्ने','सिर्जना मिति','अपडेट गर्ने','अपडेट मिति'];
+}
+
+function getProjectMonitoringHeaders() {
+  const fields = [
+    'monitoring_id',
+    'project_name',
+    'province',
+    'district',
+    'local_level',
+    'ward_no',
+    'implementing_agency',
+    'contractor',
+    'contract_number',
+    'contract_date',
+    'start_date',
+    'expected_completion_date',
+    'approved_cost_lakh',
+    'expenditure_lakh',
+    'physical_progress',
+    'monitoring_date',
+    'monitoring_team'
+  ];
+  const checks = [
+    'goal_alignment',
+    'feasibility_study',
+    'baseline_indicators',
+    'monitoring_indicators',
+    'approved_design',
+    'material_quality',
+    'workmanship_quality',
+    'quality_control',
+    'on_schedule',
+    'work_schedule',
+    'budget_compliance',
+    'cost_variation',
+    'procurement_compliance',
+    'contractor_selection',
+    'contract_completeness',
+    'environmental_safeguards',
+    'beneficiary_participation',
+    'expected_benefits',
+    'sustainability_plan'
+  ];
+  checks.forEach(key => {
+    fields.push('check_' + key + '_answer', 'check_' + key + '_comment');
+  });
+  fields.push(
+    'overall_observation',
+    'recommendation',
+    'shakha',
+    'mahashakha',
+    'assignedTo',
+    'createdBy',
+    'created_at',
+    'updatedBy',
+    'updated_at'
+  );
+  return fields;
+}
+
+function ensureProjectMonitoringSheet() {
+  const headers = getProjectMonitoringHeaders();
+  const sheet = getSheet(CONFIG.SHEETS.PROJECT_MONITORING, headers);
+  if (!sheet) return null;
+  const lastColumn = sheet.getLastColumn();
+  const existingHeaders = lastColumn
+    ? sheet.getRange(1, 1, 1, lastColumn).getValues()[0]
+    : [];
+  const existingKeys = new Set(existingHeaders.map(normalizeKey).filter(Boolean));
+  const missingHeaders = headers.filter(header => !existingKeys.has(normalizeKey(header)));
+  if (missingHeaders.length) {
+    sheet.getRange(1, lastColumn + 1, 1, missingHeaders.length).setValues([missingHeaders]);
+    sheet.getRange(1, 1, 1, sheet.getLastColumn()).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
 }
 
 function ensureLaboratoryTestSheet() {

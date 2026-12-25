@@ -17,8 +17,11 @@ import { analyzeInstitutionalDecisions } from './src/services/institutionalDecis
 import { fetchOfficialComplaints } from './src/services/officialComplaintSource';
 import type { Complaint } from './src/types/nvc';
 import { chatWithOllama, checkOllamaStatus, enhanceAnalysisWithOllama } from './src/services/ollamaService';
+import { retrieveLegalSourcesForQuestion } from './src/services/legalRag';
+import { retrieveProceduralKnowledge } from './src/services/procedureRag';
 import {
   getLegalTextAuditReport,
+  getProjectPdfReviewChunks,
   resolveLegalPdf,
   submitLegalTextVerification,
   type VerificationStatus,
@@ -127,11 +130,14 @@ async function startServer() {
           ? req.body.currentDate.trim() || undefined
           : undefined;
       const ragResult = retrieveLegalKnowledge(message, { complaintDate, currentDate });
+      const legalSources = retrieveLegalSourcesForQuestion(message);
+      const proceduralSources = retrieveProceduralKnowledge(message);
       const result = await chatWithOllama(
         message,
         contextSummary,
         history,
-        ragResult.suggestedLaws
+        legalSources,
+        proceduralSources
       );
       if (!result.ok) {
         res.status(503).json({
@@ -145,7 +151,8 @@ async function startServer() {
         success: true,
         reply: result.reply,
         model: result.model,
-        retrievedSources: ragResult.suggestedLaws,
+        retrievedSources: legalSources,
+        retrievedProcedures: proceduralSources,
         centralRag: ragResult.centralRag,
       });
     } catch (error) {
@@ -406,6 +413,18 @@ async function startServer() {
       res.status(404).json({
         success: false,
         error: error instanceof Error ? error.message : 'Original PDF unavailable',
+      });
+    }
+  });
+
+  app.get('/api/legal-verification/pdf-chunks/:actName', (req: Request, res: Response) => {
+    try {
+      const chunks = getProjectPdfReviewChunks(req.params.actName);
+      res.json({ success: true, chunks });
+    } catch (error) {
+      res.status(404).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Extracted PDF text unavailable',
       });
     }
   });

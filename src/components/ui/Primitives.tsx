@@ -181,19 +181,21 @@ export function NepaliDatePicker({
   placeholder = 'YYYY-MM-DD (वि.सं.)',
   id,
   required,
-  usePortal = false,
 }: {
   value: string;
   onChange: (bsIso: string) => void;
   placeholder?: string;
   id?: string;
   required?: boolean;
-  usePortal?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
-  const [popupPosition, setPopupPosition] = useState<{ top: number; left: number } | null>(null);
+  const [popupPosition, setPopupPosition] = useState<{
+    top: number;
+    left: number;
+    maxHeight: number;
+  } | null>(null);
   const todayBs = getCurrentNepaliDate();
   const normalized = normalizeDateToBSISO(value);
   const initialParts = (normalized || todayBs).split('-').map(Number);
@@ -228,27 +230,31 @@ export function NepaliDatePicker({
   }, [open]);
 
   useLayoutEffect(() => {
-    if (!open || !usePortal) return;
+    if (!open) return;
     const updatePosition = () => {
       const anchor = containerRef.current?.getBoundingClientRect();
-      const popup = popupRef.current?.getBoundingClientRect();
+      const popup = popupRef.current;
       if (!anchor || !popup) return;
 
       const gutter = 8;
       const gap = 6;
-      const maxLeft = Math.max(gutter, window.innerWidth - popup.width - gutter);
+      const popupBounds = popup.getBoundingClientRect();
+      const maxLeft = Math.max(gutter, window.innerWidth - popupBounds.width - gutter);
       const left = Math.min(Math.max(gutter, anchor.left), maxLeft);
-      const spaceBelow = window.innerHeight - anchor.bottom - gutter;
-      const spaceAbove = anchor.top - gutter;
-      const placeBelow = spaceBelow >= popup.height || spaceBelow >= spaceAbove;
-      const preferredTop = placeBelow
-        ? anchor.bottom + gap
-        : anchor.top - popup.height - gap;
-      const maxTop = Math.max(gutter, window.innerHeight - popup.height - gutter);
+      const spaceBelow = Math.max(0, window.innerHeight - anchor.bottom - gap - gutter);
+      const spaceAbove = Math.max(0, anchor.top - gap - gutter);
+      const naturalHeight = popup.scrollHeight;
+      const fitsBelow = naturalHeight <= spaceBelow;
+      const fitsAbove = naturalHeight <= spaceAbove;
+      const placeBelow = fitsBelow || (!fitsAbove && spaceBelow >= spaceAbove);
+      const maxHeight = Math.min(naturalHeight, Math.max(0, window.innerHeight - gutter * 2));
+      const preferredTop = placeBelow ? anchor.bottom + gap : anchor.top - gap - maxHeight;
+      const maxTop = Math.max(gutter, window.innerHeight - maxHeight - gutter);
 
       setPopupPosition({
         top: Math.min(Math.max(gutter, preferredTop), maxTop),
         left,
+        maxHeight,
       });
     };
 
@@ -259,7 +265,7 @@ export function NepaliDatePicker({
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
     };
-  }, [open, usePortal, viewMonth, viewYear]);
+  }, [open, viewMonth, viewYear]);
 
   const weeks = getMonthCalendarMatrix(viewYear, viewMonth);
 
@@ -284,21 +290,15 @@ export function NepaliDatePicker({
   const calendarPopup = (
     <div
       ref={popupRef}
-      className={`rounded-xl border border-slate-200 bg-white p-3 shadow-lg dark:border-slate-700 dark:bg-slate-900 ${
-        usePortal ? 'fixed z-[110] w-72' : 'absolute left-0 top-full z-50 mt-1.5 w-72'
-      }`}
-      style={
-        usePortal
-          ? {
-              top: popupPosition?.top ?? 0,
-              left: popupPosition?.left ?? 0,
-              width: 'min(18rem, calc(100vw - 1rem))',
-              maxHeight: 'calc(100vh - 1rem)',
-              overflowY: 'auto',
-              visibility: popupPosition ? 'visible' : 'hidden',
-            }
-          : undefined
-      }
+      className="fixed z-[110] w-72 rounded-xl border border-slate-200 bg-white p-3 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+      style={{
+        top: popupPosition?.top ?? 0,
+        left: popupPosition?.left ?? 0,
+        width: 'min(18rem, calc(100vw - 1rem))',
+        maxHeight: popupPosition ? `${popupPosition.maxHeight}px` : 'calc(100vh - 1rem)',
+        overflowY: 'auto',
+        visibility: popupPosition ? 'visible' : 'hidden',
+      }}
     >
       <div className="mb-2 flex items-center justify-between gap-1">
         <button
@@ -425,7 +425,7 @@ export function NepaliDatePicker({
       </div>
 
       {open &&
-        (usePortal && typeof document !== 'undefined'
+        (typeof document !== 'undefined'
           ? createPortal(calendarPopup, document.body)
           : calendarPopup)}
     </div>

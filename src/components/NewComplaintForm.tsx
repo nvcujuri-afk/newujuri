@@ -638,6 +638,16 @@ export function NewComplaintForm({
                               {law.role}
                             </span>
                           )}
+                          {law.verificationStatus === 'verification_pending' && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                              Verification Pending · समीक्षा आवश्यक
+                            </span>
+                          )}
+                          {law.verificationStatus === 'rejected' && (
+                            <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-800 dark:bg-red-950/40 dark:text-red-300">
+                              अस्वीकृत
+                            </span>
+                          )}
                         </div>
                         <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
                           {law.description}
@@ -645,6 +655,11 @@ export function NewComplaintForm({
                         {law.relevance && (
                           <p className="mt-0.5 text-[10px] text-blue-700 dark:text-blue-400">
                             सम्बन्ध: {law.relevance}
+                          </p>
+                        )}
+                        {law.sourcePage && (
+                          <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                            स्रोत पृष्ठ: {law.sourcePage}
                           </p>
                         )}
                       </li>

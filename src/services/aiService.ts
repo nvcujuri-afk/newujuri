@@ -357,9 +357,12 @@ export async function chatWithNvcAssistant(
       reply: data.error || 'AI सहायक हाल उपलब्ध छैन।',
       ok: false,
     };
-  } catch {
+  } catch (error) {
     return {
-      reply: 'सर्भरसँग जडान हुन सकेन। कृपया पुनः प्रयास गर्नुहोस्।',
+      reply:
+        error instanceof ApiResponseError
+          ? error.message
+          : 'सर्भरसँग जडान हुन सकेन। कृपया पुनः प्रयास गर्नुहोस्।',
       ok: false,
     };
   }

@@ -68,6 +68,11 @@ import {
   getReportOptionCoverage,
 } from '../utils/dashboardPptx';
 import { EmptyState, Modal, NepaliDatePicker } from './ui/Primitives';
+import {
+  CyclingDashboardChart,
+  nextDashboardChartType,
+  type DashboardChartType,
+} from './ui/CyclingDashboardChart';
 import { useNepalDistrictFeatures } from './HotspotMapView';
 
 type SurveyField = keyof SurveyRecord;
@@ -150,19 +155,6 @@ function answerList(value: string): string[] {
 
 function percentLabel(value: number | null, digits = 0): string {
   return value === null ? '—' : `${latinToDevanagari(value.toFixed(digits))}%`;
-}
-
-function donutGradient(counts: number[], colors: string[]): string {
-  const total = counts.reduce((sum, count) => sum + count, 0);
-  if (!total) return 'conic-gradient(#e2e8f0 0deg 360deg)';
-  let start = 0;
-  const slices = counts.map((count, index) => {
-    const end = start + (count / total) * 360;
-    const slice = `${colors[index % colors.length]} ${start}deg ${end}deg`;
-    start = end;
-    return slice;
-  });
-  return `conic-gradient(${slices.join(', ')})`;
 }
 
 function dateValue(record: SurveyRecord): string {
@@ -284,6 +276,9 @@ export function SurveyMonitoringView({
   const { features, geoStatus, loadGeoJson } = useNepalDistrictFeatures();
   const [filterOpen, setFilterOpen] = useState(true);
   const [summaryOpen, setSummaryOpen] = useState(true);
+  const [satisfactionChartType, setSatisfactionChartType] = useState<DashboardChartType>('donut');
+  const [provinceChartType, setProvinceChartType] = useState<DashboardChartType>('bar');
+  const [genderChartType, setGenderChartType] = useState<DashboardChartType>('donut');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [fiscalYearFilter, setFiscalYearFilter] = useState<FiscalYearFilter>('all');
@@ -433,7 +428,6 @@ export function SurveyMonitoringView({
   const questionTotal = selectedQuestionAnalysis.total;
   const highestQuestionCount = Math.max(0, ...questionCounts);
   const hasQuestionAnswers = questionCounts.some((count) => count > 0);
-  const maxProvinceCount = Math.max(1, ...provinceStats.map((item) => item.total));
 
   const districtStats = reportData.districtStats;
   const mapDistrictCount = new Set(
@@ -1180,15 +1174,34 @@ export function SurveyMonitoringView({
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">समग्र सेवा सन्तुष्टि</h2>
-                <span className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] text-slate-600 dark:border-slate-700 dark:text-slate-300">प्रकार</span>
+                <button
+                  type="button"
+                  onClick={() => setSatisfactionChartType((current) => nextDashboardChartType(current))}
+                  aria-label={`चार्टको प्रकार परिवर्तन गर्नुहोस्; हाल ${satisfactionChartType}`}
+                  className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] text-slate-600 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  प्रकार
+                </button>
               </div>
               <div className="mt-4 flex min-h-44 flex-col items-center justify-center gap-4 sm:flex-row">
-                <div className="relative h-36 w-36 shrink-0 rounded-full" style={{ background: donutGradient(satisfactionCounts, ['#16a34a', '#dc2626']) }}>
-                  <div className="absolute inset-5 flex flex-col items-center justify-center rounded-full bg-white text-center dark:bg-slate-900">
-                    <strong className="text-xl tabular-nums text-slate-900 dark:text-slate-100">{latinToDevanagari(summary.total)}</strong>
-                    <span className="text-[10px] text-slate-500">जम्मा</span>
-                  </div>
-                </div>
+                <CyclingDashboardChart
+                  categories={reportData.satisfactionDistribution.map((item) => item.label)}
+                  series={[{
+                    name: 'समग्र सन्तुष्टि',
+                    color: '#16a34a',
+                    colors: ['#16a34a', '#dc2626'],
+                    values: satisfactionCounts,
+                  }]}
+                  type={satisfactionChartType}
+                  chartSizeClassName="h-36 w-36 shrink-0"
+                  centerValue={latinToDevanagari(summary.total)}
+                  centerLabel="जम्मा"
+                  centerValueFontSize={28}
+                  centerLabelFontSize={14}
+                  donutInnerRadiusRatio={13 / 18}
+                  donutThicknessMultiplier={1.5}
+                  formatValue={latinToDevanagari}
+                />
                 <div className="space-y-2 text-xs">
                   {[
                     ['सन्तुष्ट', satisfactionCounts[0], '#16a34a'],
@@ -1206,23 +1219,34 @@ export function SurveyMonitoringView({
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">प्रदेशगत सन्तुष्टि तुलना</h2>
-                <span className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] text-slate-600 dark:border-slate-700 dark:text-slate-300">प्रकार</span>
+                <button
+                  type="button"
+                  onClick={() => setProvinceChartType((current) => nextDashboardChartType(current))}
+                  aria-label={`चार्टको प्रकार परिवर्तन गर्नुहोस्; हाल ${provinceChartType}`}
+                  className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] text-slate-600 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  प्रकार
+                </button>
               </div>
-              <div className="mt-4 flex min-h-44 items-end justify-around gap-2 border-b border-slate-100 px-1 dark:border-slate-800">
-                {provinceStats.map((item) => {
-                  const height = item.total ? Math.max(4, (item.total / maxProvinceCount) * 112) : 2;
-                  const satisfiedHeight = item.total ? (item.satisfied / item.total) * height : 0;
-                  return (
-                    <div key={item.province} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
-                      <span className="text-[10px] font-semibold tabular-nums text-slate-700 dark:text-slate-300">{item.total ? latinToDevanagari(item.total) : ''}</span>
-                      <div className="flex w-full max-w-10 flex-col justify-end overflow-hidden rounded-t-md bg-red-600" style={{ height }}>
-                        <span className="w-full bg-emerald-600" style={{ height: satisfiedHeight }} />
-                      </div>
-                      <span className="h-7 text-center text-[9px] leading-3 text-slate-500">{item.province}</span>
-                    </div>
-                  );
-                })}
-              </div>
+              <CyclingDashboardChart
+                categories={provinceStats.map((item) => item.province)}
+                series={[
+                  {
+                    name: 'सन्तुष्ट',
+                    color: '#059669',
+                    values: provinceStats.map((item) => item.satisfied),
+                  },
+                  {
+                    name: 'असन्तुष्ट',
+                    color: '#dc2626',
+                    values: provinceStats.map((item) => item.total - item.satisfied),
+                  },
+                ]}
+                type={provinceChartType}
+                plotSizeClassName="mt-4 h-44 w-full"
+                stacked
+                formatValue={latinToDevanagari}
+              />
               <div className="mt-2 flex justify-center gap-4 text-[10px] text-slate-500">
                 <span><i className="mr-1 inline-block h-2 w-2 bg-emerald-600" />सन्तुष्ट</span>
                 <span><i className="mr-1 inline-block h-2 w-2 bg-red-600" />असन्तुष्ट</span>
@@ -1231,15 +1255,34 @@ export function SurveyMonitoringView({
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">लिङ्ग अनुसार सहभागिता</h2>
-                <span className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] text-slate-600 dark:border-slate-700 dark:text-slate-300">प्रकार</span>
+                <button
+                  type="button"
+                  onClick={() => setGenderChartType((current) => nextDashboardChartType(current))}
+                  aria-label={`चार्टको प्रकार परिवर्तन गर्नुहोस्; हाल ${genderChartType}`}
+                  className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] text-slate-600 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  प्रकार
+                </button>
               </div>
               <div className="mt-4 flex min-h-44 flex-col items-center justify-center gap-4 sm:flex-row">
-                <div className="relative h-36 w-36 shrink-0 rounded-full" style={{ background: donutGradient(genderCounts, ['#2448b7', '#0891b2', '#16a34a']) }}>
-                  <div className="absolute inset-5 flex flex-col items-center justify-center rounded-full bg-white text-center dark:bg-slate-900">
-                    <strong className="text-xl tabular-nums text-slate-900 dark:text-slate-100">{latinToDevanagari(genderCounts.reduce((sum, count) => sum + count, 0))}</strong>
-                    <span className="text-[10px] text-slate-500">उत्तर</span>
-                  </div>
-                </div>
+                <CyclingDashboardChart
+                  categories={reportData.genderDistribution.map((item) => item.label)}
+                  series={[{
+                    name: 'लिङ्ग अनुसार सहभागिता',
+                    color: '#2448b7',
+                    colors: ['#2448b7', '#0891b2', '#16a34a'],
+                    values: genderCounts,
+                  }]}
+                  type={genderChartType}
+                  chartSizeClassName="h-36 w-36 shrink-0"
+                  centerValue={latinToDevanagari(genderCounts.reduce((sum, count) => sum + count, 0))}
+                  centerLabel="उत्तर"
+                  centerValueFontSize={28}
+                  centerLabelFontSize={14}
+                  donutInnerRadiusRatio={13 / 18}
+                  donutThicknessMultiplier={1.5}
+                  formatValue={latinToDevanagari}
+                />
                 <div className="space-y-2 text-xs">
                   {SURVEY_OPTIONS.gender.map((gender, index) => (
                     <div key={gender} className="flex items-center gap-2">

@@ -10,6 +10,8 @@
   node_bundler = "esbuild"
   included_files = [
     "nepal_laws_local_ai/laws_chunks.jsonl",
+    "nepal_laws_local_ai/project_pdf_chunks.jsonl",
+    "nepal_laws_local_ai/project_pdf_ingestion_report.json",
     "nepal_laws_local_ai/legal_index.json",
     "nepal_laws_local_ai/nvc_procedures.json"
   ]

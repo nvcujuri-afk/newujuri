@@ -188,7 +188,10 @@ function buildMetadata(input: CentralRagInput): CentralRagMetadata {
 export function analyzeComplaintWithCentralRag(input: CentralRagInput): CentralRagAnalysis {
   const result = analyzeComplaintWithLocalRag(input);
   const rankedLaws = [...result.suggestedLaws].sort(
-    (a, b) => sourcePriorityRank(a) - sourcePriorityRank(b) || (b.score || 0) - (a.score || 0)
+    (a, b) =>
+      Number(!a.verified) - Number(!b.verified) ||
+      sourcePriorityRank(a) - sourcePriorityRank(b) ||
+      (b.score || 0) - (a.score || 0)
   );
 
   return {

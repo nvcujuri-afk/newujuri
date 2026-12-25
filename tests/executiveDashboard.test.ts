@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeFiscalComparison,
+  computeFiscalComplaintRegistrationSummary,
   computeMonitoringOverview,
   createDefaultDashboardFilters,
   filterDashboardCharters,
@@ -202,4 +203,32 @@ test('computeFiscalComparison returns valid comparison structure', () => {
   assert.ok(summary.currentFiscalLabel.includes('/'));
   assert.ok(summary.previousFiscalLabel.includes('/'));
   assert.equal(summary.currentTotal + summary.previousTotal >= 1, true);
+});
+
+test('complaint registration chart follows selected fiscal-year boundaries and all-time dates', () => {
+  const complaints = [
+    makeComplaint({ id: 'before', date: '2082-03-31' }),
+    makeComplaint({ id: 'fy-start', date: '2082-04-01' }),
+    makeComplaint({ id: 'fy-end', date: '2083-03-32' }),
+    makeComplaint({ id: 'next-fy', date: '2083-04-01' }),
+    makeComplaint({ id: 'later-fy-end', date: '2084-03-32' }),
+    makeComplaint({ id: 'invalid-bs-date', date: '2083-03-33' }),
+    makeComplaint({ id: 'ad-date', date: '2025-04-14' }),
+  ];
+
+  const previousFiscalYear = computeFiscalComplaintRegistrationSummary(complaints, '2082_83');
+  assert.equal(previousFiscalYear.title, 'आ.व. २०८२/८३ मा दर्ता भएका उजुरी');
+  assert.equal(previousFiscalYear.total, 2);
+  assert.equal(previousFiscalYear.monthly.find((month) => month.label === 'साउन')?.total, 1);
+  assert.equal(previousFiscalYear.monthly.find((month) => month.label === 'असार')?.total, 1);
+
+  const currentFiscalYear = computeFiscalComplaintRegistrationSummary(complaints, '2083_84');
+  assert.equal(currentFiscalYear.title, 'आ.व. २०८३/८४ मा दर्ता भएका उजुरी');
+  assert.equal(currentFiscalYear.total, 2);
+  assert.equal(currentFiscalYear.monthly.find((month) => month.label === 'साउन')?.total, 1);
+  assert.equal(currentFiscalYear.monthly.find((month) => month.label === 'असार')?.total, 1);
+
+  const allTime = computeFiscalComplaintRegistrationSummary(complaints, 'all', '2083-09-10');
+  assert.equal(allTime.title, 'शुरुदेखि हालसम्म दर्ता भएका उजुरी');
+  assert.equal(allTime.total, 5);
 });

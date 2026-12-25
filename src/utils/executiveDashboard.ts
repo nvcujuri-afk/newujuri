@@ -20,8 +20,11 @@ import {
   FISCAL_MONTH_ORDER,
   NEPALI_MONTHS,
   getCurrentNepaliDate,
+  getFiscalYearDateRange,
+  latinToDevanagari,
   matchesFiscalYear,
   normalizeDateToBSISO,
+  parseNumericBSDate,
 } from './nepaliCalendar';
 
 export type QuarterFilter = 'all' | 'Q1' | 'Q2' | 'Q3' | 'Q4';
@@ -59,6 +62,69 @@ export function createDefaultDashboardFilters(
     province: 'all',
     district: 'all',
     officeOrShakha: 'all',
+  };
+}
+
+export interface FiscalComplaintRegistrationSummary {
+  title: string;
+  total: number;
+  monthly: Array<{ label: string; total: number }>;
+  maxMonthly: number;
+}
+
+export function computeFiscalComplaintRegistrationSummary(
+  complaints: readonly Complaint[],
+  fiscalYear: FiscalYearFilter,
+  todayBs = getCurrentNepaliDate()
+): FiscalComplaintRegistrationSummary {
+  const today = parseNumericBSDate(todayBs);
+  const range = fiscalYear === 'all' ? null : getFiscalYearDateRange(fiscalYear);
+  const start = range ? parseNumericBSDate(range.start) : null;
+  const end = range ? parseNumericBSDate(range.end) : null;
+  const selectedStartYear = range ? Number(range.start.slice(0, 4)) : null;
+  const selectedDates = complaints.flatMap((complaint) => {
+    const rawDate =
+      complaint.date || complaint.dateNepali || complaint.entryDate || complaint.createdAt;
+    const date = parseNumericBSDate(normalizeDateToBSISO(rawDate));
+    if (!date) return [];
+    if (range) {
+      return start && end && date.ordinal >= start.ordinal && date.ordinal <= end.ordinal
+        ? [date]
+        : [];
+    }
+    return today && date.ordinal <= today.ordinal ? [date] : [];
+  });
+  const monthly = FISCAL_MONTH_ORDER.map((month) => {
+    const yearForMonth =
+      selectedStartYear === null
+        ? null
+        : month >= 4
+          ? selectedStartYear
+          : selectedStartYear + 1;
+    return {
+      label: NEPALI_MONTHS[month - 1],
+      total: selectedDates.filter(
+        (date) =>
+          date.month === month &&
+          (yearForMonth === null || date.year === yearForMonth)
+      ).length,
+    };
+  });
+  const fiscalLabel = range
+    ? latinToDevanagari(
+        `${selectedStartYear}/${String(Number(selectedStartYear) + 1).slice(-2)}`
+      )
+    : '';
+  const title =
+    fiscalYear === 'all'
+      ? 'शुरुदेखि हालसम्म दर्ता भएका उजुरी'
+      : `आ.व. ${fiscalLabel} मा दर्ता भएका उजुरी`;
+
+  return {
+    title,
+    total: selectedDates.length,
+    monthly,
+    maxMonthly: Math.max(1, ...monthly.map((item) => item.total)),
   };
 }
 

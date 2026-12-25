@@ -54,6 +54,11 @@ import {
   getMonitoringViolationCount as categoryCount,
   type EmployeeMonitoringViolationType,
 } from '../utils/employeeMonitoringAnalytics';
+import {
+  CyclingDashboardChart,
+  nextDashboardChartType,
+  type DashboardChartType,
+} from './ui/CyclingDashboardChart';
 import { prepareEmployeeMonitoringDashboardReport } from '../utils/dashboardReportData';
 import {
   captureDashboardMap,
@@ -91,6 +96,8 @@ const CATEGORY_COLORS: Record<ViolationType, string> = {
   not_found: '#19a456',
   uniform: '#dc7900',
 };
+
+const PROVINCE_CHART_COLORS = ['#2448b7', '#0e91a8', '#19a456', '#de7900', '#3b72c7', '#18a17a', '#853de1'];
 
 const EMPTY_EMPLOYEE: ViolationRow = {
   type: '',
@@ -334,6 +341,8 @@ export function TimeDressMonitoringView({
 }) {
   const [filterOpen, setFilterOpen] = useState(true);
   const [showSummary, setShowSummary] = useState(false);
+  const [violationChartType, setViolationChartType] = useState<DashboardChartType>('donut');
+  const [provinceChartType, setProvinceChartType] = useState<DashboardChartType>('bar');
   const [aiSummary, setAiSummary] = useState('');
   const [aiError, setAiError] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
@@ -474,7 +483,6 @@ export function TimeDressMonitoringView({
     : [];
 
   const provinceStats = reportData.provinceStats;
-  const maxProvinceCount = Math.max(1, ...provinceStats.map((item) => item.count));
   const districtStats = reportData.districtStats;
 
   const resetFilters = () => {
@@ -839,18 +847,6 @@ export function TimeDressMonitoringView({
     { title: 'तोकिएको पोशाक नलगाएको', value: latinToDevanagari(categoryTotals.uniform), hint: 'तोकिएको पोशाक नलगाएको', icon: Shirt, color: 'text-amber-700 dark:text-amber-400', filter: 'uniform' },
   ];
 
-  const doughnutGradient = (() => {
-    const total = Math.max(1, totalViolations);
-    let start = 0;
-    const stops = VIOLATION_OPTIONS.map((option) => {
-      const end = start + (categoryTotals[option.value] / total) * 360;
-      const stop = `${CATEGORY_COLORS[option.value]} ${start}deg ${end}deg`;
-      start = end;
-      return stop;
-    });
-    return totalViolations ? `conic-gradient(${stops.join(', ')})` : 'conic-gradient(#e2e8f0 0deg 360deg)';
-  })();
-
   return (
     <div className="time-dress-page space-y-4">
       <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900">
@@ -1025,15 +1021,37 @@ export function TimeDressMonitoringView({
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">अनुपस्थिति तथा पोशाक वर्गीकरण</h2>
-            <span className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs dark:border-slate-700">प्रकार</span>
+            <button
+              type="button"
+              onClick={() => setViolationChartType((current) => nextDashboardChartType(current))}
+              aria-label={`चार्टको प्रकार परिवर्तन गर्नुहोस्; हाल ${violationChartType}`}
+              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              प्रकार
+            </button>
           </div>
           <div className="flex min-h-[230px] flex-wrap items-center justify-center gap-8">
-            <div className="relative h-48 w-48 rounded-full" style={{ background: doughnutGradient }}>
-              <div className="absolute inset-10 flex flex-col items-center justify-center rounded-full bg-white text-center dark:bg-slate-900">
-                <span className="text-2xl font-bold text-slate-900 dark:text-white">{latinToDevanagari(totalViolations)}</span>
-                <span className="text-xs text-slate-500">जम्मा</span>
-              </div>
-            </div>
+            <CyclingDashboardChart
+              categories={VIOLATION_OPTIONS.map((option) => option.label)}
+              series={[{
+                name: 'अपरिपालना',
+                color: CATEGORY_COLORS.time,
+                colors: VIOLATION_OPTIONS.map((option) => CATEGORY_COLORS[option.value]),
+                values: VIOLATION_OPTIONS.map((option) => categoryTotals[option.value]),
+              }]}
+              type={violationChartType}
+              chartSizeClassName="h-48 w-48"
+              centerValue={latinToDevanagari(totalViolations)}
+              centerLabel="जम्मा"
+              formatValue={latinToDevanagari}
+              onCategoryClick={(index) => {
+                const option = VIOLATION_OPTIONS[index];
+                if (option) {
+                  setActiveStatFilter(option.value);
+                  setPage(1);
+                }
+              }}
+            />
             <div className="space-y-3">
               {VIOLATION_OPTIONS.map((option) => (
                 <button key={option.value} type="button" onClick={() => { setActiveStatFilter(option.value); setPage(1); }} className="flex items-center gap-2 text-left text-xs text-slate-700 hover:text-blue-700 dark:text-slate-300">
@@ -1048,21 +1066,35 @@ export function TimeDressMonitoringView({
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">प्रदेशगत कैफियत कर्मचारी संख्या</h2>
-            <span className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs dark:border-slate-700">प्रकार</span>
+            <button
+              type="button"
+              onClick={() => setProvinceChartType((current) => nextDashboardChartType(current))}
+              aria-label={`चार्टको प्रकार परिवर्तन गर्नुहोस्; हाल ${provinceChartType}`}
+              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              प्रकार
+            </button>
           </div>
-          <div className="flex h-[230px] items-end justify-around gap-2 border-b border-slate-100 px-2 dark:border-slate-800">
-            {provinceStats.map(({ province, count }, index) => {
-              const height = count === 0 ? 2 : Math.max(8, (count / maxProvinceCount) * 155);
-              const colors = ['#2448b7', '#0e91a8', '#19a456', '#de7900', '#3b72c7', '#18a17a', '#853de1'];
-              return (
-                <button key={province} type="button" onClick={() => { setProvinceFilter(province); setDistrictFilter(''); setLocalLevelFilter(''); setPage(1); }} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-2 text-[10px] text-slate-500">
-                  <span className="font-semibold tabular-nums text-slate-700 dark:text-slate-300">{count ? latinToDevanagari(count) : ''}</span>
-                  <span className="w-full max-w-12 rounded-t-md" style={{ height, backgroundColor: colors[index % colors.length] }} />
-                  <span className="h-8 text-center leading-4">{province.replace(' प्रदेश', '')}</span>
-                </button>
-              );
-            })}
-          </div>
+          <CyclingDashboardChart
+            categories={provinceStats.map((item) => item.province)}
+            series={[{
+              name: 'कैफियत कर्मचारी',
+              color: PROVINCE_CHART_COLORS[0],
+              colors: PROVINCE_CHART_COLORS,
+              values: provinceStats.map((item) => item.count),
+            }]}
+            type={provinceChartType}
+            formatValue={latinToDevanagari}
+            onCategoryClick={(index) => {
+              const item = provinceStats[index];
+              if (item) {
+                setProvinceFilter(item.province);
+                setDistrictFilter('');
+                setLocalLevelFilter('');
+                setPage(1);
+              }
+            }}
+          />
         </div>
       </section>
 

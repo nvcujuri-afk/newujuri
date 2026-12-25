@@ -146,10 +146,13 @@ const context = vm.createContext({
     getScriptLock: () => ({ waitLock() {}, releaseLock() {} }),
   },
   SpreadsheetApp: { flush() {} },
+  Utilities: {
+    formatDate: (date) => date.toISOString().slice(0, 10),
+  },
   Date,
 });
 new vm.Script(
-  `${source}\nglobalThis.ensureSchemaForTest = ensureStructuredDataSheetSchema;\nglobalThis.writeAndVerifyForTest = writeStructuredRecordAndVerify;`
+  `${source}\nglobalThis.ensureSchemaForTest = ensureStructuredDataSheetSchema;\nglobalThis.writeAndVerifyForTest = writeStructuredRecordAndVerify;\nglobalThis.projectMonitoringHeadersForTest = getProjectMonitoringHeaders;\nglobalThis.authorizeProjectMonitoringForTest = authorizeDataMutation;\nglobalThis.centralReportDateValueForTest = centralReportDateValue;\nglobalThis.isCentralReportDateInRangeForTest = isCentralReportDateInRange;\nglobalThis.getCentralReportSourceDataForTest = getCentralReportSourceData;`
 ).runInContext(context);
 
 test('creates a missing structured sheet with its required headers', () => {
@@ -222,4 +225,149 @@ test('writes string records as plain text and confirms exact read-back', () => {
 
   assert.equal(result.success, true);
   assert.deepEqual(sheet.getRange(2, 1, 1, 2).getValues(), [['s-1', '2083-02-08']]);
+});
+
+test('defines a dedicated ProjectMonitoring schema without reusing Projects columns', () => {
+  const headers = Array.from(context.projectMonitoringHeadersForTest());
+
+  assert.equal(headers[0], 'monitoring_id');
+  assert.ok(headers.includes('project_name'));
+  assert.ok(headers.includes('monitoring_date'));
+  assert.ok(headers.includes('check_sustainability_plan_answer'));
+  assert.ok(headers.includes('check_sustainability_plan_comment'));
+  assert.ok(headers.includes('shakha'));
+  assert.ok(headers.includes('createdBy'));
+  assert.ok(headers.includes('updated_at'));
+  assert.equal(new Set(headers).size, headers.length);
+  assert.ok(!headers.includes('project_id'));
+});
+
+test('scopes project monitoring mutations to technical roles and stamps branch ownership', () => {
+  const params = {
+    monitoring_id: '',
+    shakha: 'प्रयोगशाला परीक्षण शाखा',
+    assignedTo: 'forged-user',
+  };
+  const user = {
+    username: 'engineer-1',
+    role: 'shakha',
+    shakha: 'प्राविधिक परीक्षण शाखा',
+    mahashakha: 'प्राविधिक परीक्षण तथा अनुगमन महाशाखा',
+  };
+
+  const access = context.authorizeProjectMonitoringForTest(
+    'saveProjectMonitoring',
+    params,
+    user
+  );
+
+  assert.equal(access.allowed, true);
+  assert.equal(params.shakha, user.shakha);
+  assert.equal(params.mahashakha, user.mahashakha);
+  assert.equal(params.createdBy, user.username);
+  assert.equal(params.updatedBy, user.username);
+  assert.equal(params.assignedTo, '');
+});
+
+test('rejects project monitoring mutation from a non-technical branch', () => {
+  const access = context.authorizeProjectMonitoringForTest(
+    'saveProjectMonitoring',
+    {},
+    { username: 'other-branch', role: 'shakha', shakha: 'आर्थिक प्रशासन शाखा' }
+  );
+
+  assert.equal(access.allowed, false);
+});
+
+test('scopes division and officer monitoring records to their authenticated assignment', () => {
+  const divisionParams = { shakha: 'प्राविधिक परीक्षण शाखा' };
+  const divisionAccess = context.authorizeProjectMonitoringForTest(
+    'saveProjectMonitoring',
+    divisionParams,
+    {
+      username: 'technical-chief',
+      role: 'mahashakha',
+      mahashakha: 'प्राविधिक परीक्षण तथा अनुगमन महाशाखा',
+    }
+  );
+  assert.equal(divisionAccess.allowed, true);
+  assert.equal(divisionParams.shakha, 'प्राविधिक परीक्षण शाखा');
+  assert.equal(divisionParams.mahashakha, 'प्राविधिक परीक्षण तथा अनुगमन महाशाखा');
+
+  const officerParams = { assignedTo: 'forged-user' };
+  const officerAccess = context.authorizeProjectMonitoringForTest(
+    'saveProjectMonitoring',
+    officerParams,
+    {
+      username: 'technical-officer',
+      role: 'officer',
+      shakha: 'प्राविधिक छानविन तथा अनुगमन शाखा',
+    }
+  );
+  assert.equal(officerAccess.allowed, true);
+  assert.equal(officerParams.assignedTo, 'technical-officer');
+  assert.equal(officerParams.shakha, 'प्राविधिक छानविन तथा अनुगमन शाखा');
+});
+
+test('compares BS, AD, Devanagari, named-month, and day-first sheet dates as calendar dates', () => {
+  const range = {
+    from: '2082-04-01',
+    to: '2082-06-30',
+    fromAD: '2025-07-17',
+    toAD: '2025-10-17',
+  };
+  assert.equal(context.isCentralReportDateInRangeForTest('२०८२/०४/०१', range), true);
+  assert.equal(context.isCentralReportDateInRangeForTest('२०८२ साउन १', range), true);
+  assert.equal(context.isCentralReportDateInRangeForTest('30-06-2082', range), true);
+  assert.equal(context.isCentralReportDateInRangeForTest('2082-07-01', range), false);
+  assert.equal(context.isCentralReportDateInRangeForTest('17-07-2025', range), true);
+  assert.equal(context.isCentralReportDateInRangeForTest('2025-10-17', range), true);
+  assert.equal(context.isCentralReportDateInRangeForTest('2025-10-18', range), false);
+  assert.equal(context.centralReportDateValueForTest('31-02-2025'), null);
+});
+
+test('Google Sheets report-source API filters each module by its source date and includes decision-date rows', () => {
+  const sheets = {
+    Complaints: [
+      { id: 'reg-in', 'दर्ता मिति': '२०८२-०४-०१' },
+      { id: 'reg-out-decision-in', 'दर्ता मिति': '२०८२-०७-०१', 'निर्णय मिति': '2082-06-30' },
+      { id: 'reg-out', 'दर्ता मिति': '२०८२-०७-०१' },
+    ],
+    Survey: [
+      { timestamp: 'survey-in', survey_date: '2082-06-30' },
+      { timestamp: 'survey-out', survey_date: '2082-07-01' },
+    ],
+    CitizenCharter: [
+      { timestamp: 'charter-in', m_date: '2082-04-01' },
+      { timestamp: 'charter-out', m_date: '2082-07-01' },
+    ],
+    'कर्मचारी_अनुगमन': [
+      { id: 'employee-in', date: '01-04-2082' },
+      { id: 'employee-out', date: '01-07-2082' },
+    ],
+    Projects: [
+      { id: 'project-in', inspection_date: '२०८२-०४-०१' },
+      { id: 'project-out', inspection_date: '२०८२-०७-०१' },
+    ],
+  };
+  context.getScopedSheetData = (sheetName) => sheets[sheetName] || [];
+  context.getSheetData = () => [];
+  context.getCitizenCharterSheetForMutation = () => ({ success: true });
+  context.getSurveySheetForMutation = () => ({ success: true });
+  const result = context.getCentralReportSourceDataForTest(
+    {
+      dateFrom: '2082-04-01',
+      dateTo: '2082-06-30',
+      dateFromAD: '2025-07-17',
+      dateToAD: '2025-10-17',
+    },
+    { username: 'admin', role: 'admin' }
+  );
+
+  assert.equal(result.success, true);
+  assert.deepEqual(result.data.complaints.map((record) => record.id), ['reg-in', 'reg-out-decision-in']);
+  assert.deepEqual(result.data.surveys.map((record) => record.timestamp), ['survey-in']);
+  assert.deepEqual(result.data.charters.map((record) => record.timestamp), ['charter-in']);
+  assert.deepEqual(result.data.empMonitoring.map((record) => record.id), ['employee-in']);
+  assert.deepEqual(result.data.projects.map((record) => record.id), ['project-in']);
 });

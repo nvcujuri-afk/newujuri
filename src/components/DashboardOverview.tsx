@@ -1189,7 +1189,7 @@ export function DashboardOverview({
             </div>
           </div>
           <div className="mt-4">
-            <div className="grid h-44 grid-cols-12 items-end gap-1 border-b border-slate-200 pb-1 dark:border-slate-800">
+            <div className="grid h-44 grid-cols-12 items-end gap-x-0 sm:gap-x-1 border-b border-slate-200 pb-1 dark:border-slate-800">
               {monthlyTrend.buckets.map((bucket, idx) => {
                 const totalHeightPct = Math.round((bucket.total / monthlyTrend.maxVal) * 100);
                 const resolvedHeightPct = Math.round((bucket.resolved / monthlyTrend.maxVal) * 100);
@@ -1214,9 +1214,9 @@ export function DashboardOverview({
                       </div>
                     )}
                     <div style={{ height: `${Math.max(bucket.total > 0 ? 6 : 2, totalHeightPct)}%` }}
-                      className="w-1.5 rounded-t-sm bg-blue-600" />
+                      className="w-[9px] rounded-t-sm bg-blue-600" />
                     <div style={{ height: `${Math.max(bucket.resolved > 0 ? 6 : 0, resolvedHeightPct)}%` }}
-                      className="w-1.5 rounded-t-sm bg-emerald-500" />
+                      className="w-[9px] rounded-t-sm bg-emerald-500" />
                   </button>
                 );
               })}

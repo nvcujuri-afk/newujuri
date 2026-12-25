@@ -332,6 +332,25 @@ export function normalizeDateToBSISO(raw: unknown): string {
       return convertADtoBS(`${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
     }
   }
+  const dayFirst = str.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  if (dayFirst) {
+    const day = Number(dayFirst[1]);
+    const month = Number(dayFirst[2]);
+    const year = Number(dayFirst[3]);
+    if (year >= 2050) {
+      return parseNumericBSDate(`${year}-${month}-${day}`)?.normalized || '';
+    }
+    if (year >= 1990 && year < 2050 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const date = new Date(Date.UTC(year, month - 1, day));
+      if (
+        date.getUTCFullYear() === year &&
+        date.getUTCMonth() === month - 1 &&
+        date.getUTCDate() === day
+      ) {
+        return convertADtoBS(`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
+      }
+    }
+  }
   return '';
 }
 

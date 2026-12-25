@@ -23,6 +23,12 @@ export interface ProcedureRecommendation {
   legalAndProceduralReferences: string[];
 }
 
+export interface ProceduralKnowledgeSource {
+  id: string;
+  title: string;
+  rules: string[];
+}
+
 export interface ProcedureContext {
   offenceCategory: string;
   priority: 'उच्च' | 'मध्यम' | 'न्यून';
@@ -304,4 +310,43 @@ export function recommendProcedureAndDecision(ctx: ProcedureContext): ProcedureR
     requiredDocuments,
     legalAndProceduralReferences: stageRule ? [...refs, stageRule] : refs,
   };
+}
+
+export function retrieveProceduralKnowledge(query: string): ProceduralKnowledgeSource[] {
+  const text = query.trim().toLowerCase();
+  const asksTamele = /तामेली|तामेलि|फर्छ्यौट|फर्छ्योट/.test(text);
+  const asksDirective = /सुझाव|निर्देशन|कारबाही|कारवाही|सुधार/.test(text);
+  const asksInvestigation =
+    /छानबिन|छानविन|अनुसन्धान|जाँचबुझ|कसरी/.test(text) ||
+    (/प्रक्रिया|प्रक्रियागत/.test(text) &&
+      /उजुरी|केन्द्र|अख्तियार|छानबिन|छानविन|अनुसन्धान|भ्रष्टाचार निवारण ऐन/.test(text));
+  if (!asksTamele && !asksDirective && !asksInvestigation) return [];
+
+  const stageIds = new Set<string>();
+  if (asksTamele) {
+    stageIds.add('disposal_and_archiving');
+    stageIds.add('other_agency_jurisdiction');
+  }
+  if (asksDirective) {
+    stageIds.add('nature_and_severity');
+    stageIds.add('forward_for_action');
+  }
+  if (asksInvestigation) {
+    stageIds.add('preliminary_examination');
+    stageIds.add('request_documents');
+    stageIds.add('request_opinion_response');
+    stageIds.add('investigation_directive');
+    if (/भ्रष्टाचार|अनियमितता|कसुर|टोली|गठन/.test(text)) {
+      stageIds.add('investigation_team');
+      stageIds.add('forward_for_action');
+    }
+  }
+
+  return (loadProceduresMeta().procedural_stages || [])
+    .filter((stage) => stageIds.has(stage.id) && stage.rules.length > 0)
+    .map((stage) => ({
+      id: stage.id,
+      title: stage.title,
+      rules: stage.rules,
+    }));
 }

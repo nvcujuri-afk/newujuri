@@ -163,7 +163,7 @@ export function aggregateOfficeRecords<T>(
   );
 }
 
-function deduplicateSurveyRecords(records: readonly SurveyRecord[]): {
+export function deduplicateSurveyRecords(records: readonly SurveyRecord[]): {
   records: SurveyRecord[];
   duplicateRecords: number;
   conflictingDuplicateRecords: number;
@@ -525,7 +525,7 @@ export interface CitizenCharterQuestionAnalysis {
   total: number;
 }
 
-function deduplicateCitizenCharterRecords(records: readonly CitizenCharterMonitoringRecord[]): {
+export function deduplicateCitizenCharterRecords(records: readonly CitizenCharterMonitoringRecord[]): {
   records: CitizenCharterMonitoringRecord[];
   duplicateRecords: number;
   conflictingDuplicateRecords: number;

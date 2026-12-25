@@ -7,8 +7,10 @@ import {
   retrieveLegalKnowledge,
   validateAiSourceConsistency,
 } from '../src/services/centralRag';
+import { getLegalRagStats, retrieveLegalSourcesForQuestion } from '../src/services/legalRag';
+import { getProjectPdfReviewChunks } from '../src/services/legalVerification';
 
-test('Central RAG preserves verified legal retrieval and adds temporal metadata', () => {
+test('Central RAG preserves source verification and temporal metadata', () => {
   const result = analyzeComplaintWithCentralRag({
     description:
       'मालपोत कार्यालयका अधिकृतले जग्गा नामसारी गरिदिने बहानामा सेवाग्राहीसँग पचास हजार रुपैयाँ घुस तथा रिसवत माग गरेकोले छानबिन गरिपाउँ।',
@@ -22,7 +24,11 @@ test('Central RAG preserves verified legal retrieval and adds temporal metadata'
   assert.equal(result.centralRag.temporalValidity.complaintDate, '2082-02-10');
   assert.equal(result.centralRag.temporalValidity.currentDate, '2082-12-10');
   assert.ok(result.suggestedLaws.length > 0);
-  assert.ok(result.suggestedLaws.every((law) => law.verified === true));
+  assert.ok(
+    result.suggestedLaws.every(
+      (law) => law.verified === (law.verificationStatus === 'verified')
+    )
+  );
   assert.ok(result.suggestedLaws.every((law) => law.sourceRepository === 'legal-knowledge'));
   assert.ok(result.suggestedLaws.every((law) => Boolean(law.chunkId)));
 });
@@ -37,6 +43,36 @@ test('Central RAG chat retrieval returns citation-ready legal sources', () => {
   assert.ok(result.suggestedLaws.some((law) => law.name.includes('सार्वजनिक खरिद')));
   assert.ok(result.suggestedLaws.every((law) => law.chunkId && law.documentType));
   assert.deepEqual(result.centralRag.repositories, ['legal-knowledge']);
+});
+
+test('Supplemental PDF search excludes legacy-font text and validates exact section citations', () => {
+  const stats = getLegalRagStats();
+  assert.ok(stats.searchableSupplementalPdfChunksCount <= stats.supplementalPdfChunksCount);
+  assert.ok(stats.encodingBlockedSupplementalPdfChunksCount <= stats.supplementalPdfChunksCount);
+
+  if (stats.encodingBlockedSupplementalPdfLaws.length > 0) {
+    const reviewPages = getProjectPdfReviewChunks(stats.encodingBlockedSupplementalPdfLaws[0]);
+    assert.ok(reviewPages.length > 0);
+    assert.ok(
+      reviewPages.some((page) => page.text_integrity_status === 'encoding_suspected_legacy_font')
+    );
+  }
+
+  const legacyFontSources = retrieveLegalSourcesForQuestion(
+    'रा.स.के. कार्य व्यवस्थापन निर्देशिका, २०६८'
+  );
+  assert.equal(
+    legacyFontSources.some((law) => law.name.includes('कार्य व्यवस्थापन')),
+    false
+  );
+
+  const sectionSources = retrieveLegalSourcesForQuestion(
+    'मुलुकी देवानी कार्यविधि संहिता, २०७४ दफा ४'
+  );
+  assert.ok(
+    sectionSources.every((law) => /दफा\s*४(?![०-९0-9])/.test(law.description)),
+    'an exact-section query must not cite unrelated page chunks'
+  );
 });
 
 test('Decision suggestion and detailed analysis use the shared legal repository', () => {

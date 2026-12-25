@@ -3,9 +3,11 @@ import path from 'path';
 import type { AiAnalysisResult, SuggestedLaw } from '../types/nvc';
 import { LEGAL_DATA_DIR } from './dataPaths';
 import { recommendProcedureAndDecision } from './procedureRag';
+import { getLegalChunkVerificationStatus } from './legalVerification';
 
 const DATA_DIR = LEGAL_DATA_DIR;
 const CHUNKS_PATH = path.join(DATA_DIR, 'laws_chunks.jsonl');
+const PROJECT_PDF_CHUNKS_PATH = path.join(DATA_DIR, 'project_pdf_chunks.jsonl');
 const INDEX_PATH = path.join(DATA_DIR, 'legal_index.json');
 const EXPECTED_INDEX_VERSION = '2.0.0';
 
@@ -28,6 +30,11 @@ export interface EnrichedLegalChunk {
   legal_text: string;
   source_document: string;
   amendment_status: string;
+  verification_status?: 'verification_pending' | 'verified' | 'rejected';
+  text_integrity_status?: string;
+  verification_method?: string;
+  source_page?: number | string | null;
+  retrieval_eligible?: boolean;
 }
 
 interface LegalIndexFile {
@@ -85,11 +92,54 @@ function normalizeDigits(s?: string | null): string {
   return String(s).replace(/[०-९]/g, (d) => NEPALI_DIGITS[d] || d).trim();
 }
 
+function hasLegacyFontEncoding(chunk: EnrichedLegalChunk): boolean {
+  if (!chunk.document_id?.startsWith('pdf-')) return false;
+  if (chunk.text_integrity_status === 'encoding_suspected_legacy_font') return true;
+  if (chunk.retrieval_eligible === false || !/[\u0900-\u097f]/.test(chunk.act_name)) return false;
+
+  const text = chunk.legal_text || '';
+  const devanagariCount = (text.match(/[\u0900-\u097f]/g) || []).length;
+  const latinCount = (text.match(/[A-Za-z]/g) || []).length;
+  const letterCount = devanagariCount + latinCount;
+  return letterCount >= 120 && devanagariCount / letterCount < 0.15 && latinCount / letterCount > 0.65;
+}
+
+function isSearchableChunk(chunk: EnrichedLegalChunk): boolean {
+  return chunk.retrieval_eligible !== false && !hasLegacyFontEncoding(chunk);
+}
+
+function hasMeaningfulQueryOverlap(
+  chunk: EnrichedLegalChunk,
+  baseTokens: string[],
+  expandedTokens: string[]
+): boolean {
+  const documentTokens = new Set(tokenize(`${chunk.section_title || ''} ${chunk.legal_text}`));
+  const toMeaningfulTerm = (token: string) => {
+    const normalized = token.replace(/(?:हरू|हरु)?(?:लाई|बाट|देखि|सम्म|सँग|मा|को|का|की|ले)$/u, '');
+    return normalized.length >= 3 && !BROAD_RETRIEVAL_TERMS.has(normalized)
+      ? normalized
+      : '';
+  };
+  const documentTerms = new Set([...documentTokens].map(toMeaningfulTerm).filter(Boolean));
+  const directTerms = new Set(baseTokens.map(toMeaningfulTerm).filter(Boolean));
+  const expandedQuery = new Set(
+    [...baseTokens, ...expandedTokens].map(toMeaningfulTerm).filter(Boolean)
+  );
+  const directMatches = [...directTerms].filter((token) => documentTerms.has(token)).length;
+  const expandedMatches = [...expandedQuery].filter((token) => documentTerms.has(token)).length;
+  return directMatches >= 2 || (directMatches >= 1 && expandedMatches >= 3) || expandedMatches >= 4;
+}
+
 const STOPWORDS = new Set([
   'र', 'वा', 'तथा', 'एवं', 'को', 'का', 'की', 'मा', 'ले', 'लाई', 'बाट', 'देखि', 'सम्म',
   'भए', 'भएको', 'गरे', 'गरेको', 'गर्ने', 'गरिने', 'हुने', 'हुन', 'छ', 'छन्', 'थियो', 'हो',
   'यो', 'त्यो', 'यी', 'सो', 'उक्त', 'कुनै', 'सबै', 'अन्य', 'आफ्नो', 'आफ्नै', 'लागि',
   'बमोजिम', 'अनुसार', 'सम्बन्धी', 'विषयमा', 'बारे', 'तर', 'पनि', 'भने', 'भनी', 'गरी',
+]);
+
+const BROAD_RETRIEVAL_TERMS = new Set([
+  'कार्यालय', 'कर्मचारी', 'सरकारी', 'सार्वजनिक', 'काम', 'कार्य', 'व्यवस्था',
+  'सम्बन्ध', 'सम्बन्धित', 'सेवा', 'समय', 'कुनै', 'व्यक्ति', 'ऐन', 'नियम',
 ]);
 
 function tokenize(text: string): string[] {
@@ -179,6 +229,7 @@ class LocalLegalRagStore {
   private invertedIndex = new Map<string, Array<{ idx: number; tf: number }>>();
   private docLengths: number[] = [];
   private avgDocLen = 1;
+  private searchableChunkCount = 0;
   private loaded = false;
   public versionWarning: string | null = null;
 
@@ -197,6 +248,9 @@ class LocalLegalRagStore {
     }
 
     const lines = fs.readFileSync(CHUNKS_PATH, 'utf8').split('\n').filter(Boolean);
+    if (fs.existsSync(PROJECT_PDF_CHUNKS_PATH)) {
+      lines.push(...fs.readFileSync(PROJECT_PDF_CHUNKS_PATH, 'utf8').split('\n').filter(Boolean));
+    }
     let totalLen = 0;
 
     for (let i = 0; i < lines.length; i++) {
@@ -204,16 +258,20 @@ class LocalLegalRagStore {
       this.chunks.push(c);
       this.chunkById.set(c.chunk_id, c);
       this.actNames.add(c.act_name);
-      if (c.section_number_norm) {
+      const searchableChunk = isSearchableChunk(c);
+      if (c.section_number_norm && searchableChunk) {
         const key = `${c.act_name}::${c.section_number_norm}`;
         const sectionChunks = this.sectionChunks.get(key) || [];
         sectionChunks.push({ index: i, chunk: c });
         this.sectionChunks.set(key, sectionChunks);
       }
 
-      const searchable = `${c.act_name} ${c.section_title || ''} ${c.legal_text}`;
+      const searchable = searchableChunk
+        ? `${c.act_name} ${c.section_title || ''} ${c.legal_text}`
+        : '';
       const tokens = tokenize(searchable);
       this.docLengths.push(tokens.length);
+      if (tokens.length > 0) this.searchableChunkCount++;
       totalLen += tokens.length;
 
       const tfMap = new Map<string, number>();
@@ -230,16 +288,30 @@ class LocalLegalRagStore {
       }
     }
 
-    this.avgDocLen = lines.length > 0 ? totalLen / lines.length : 1;
+    this.avgDocLen = this.searchableChunkCount > 0 ? totalLen / this.searchableChunkCount : 1;
     this.loaded = true;
   }
 
   getStats() {
     this.ensureLoaded();
+    const supplementalActCount = new Set(
+      this.chunks.filter((chunk) => chunk.document_id?.startsWith('pdf-')).map((chunk) => chunk.act_name)
+    ).size;
+    const supplementalChunks = this.chunks.filter((chunk) => chunk.document_id?.startsWith('pdf-'));
+    const encodingBlockedChunks = supplementalChunks.filter(hasLegacyFontEncoding);
     return {
       indexVersion: this.indexMeta?.version || 'unversioned',
-      actsCount: this.indexMeta?.source_acts_count || 0,
+      actsCount: (this.indexMeta?.source_acts_count || 0) + supplementalActCount,
       chunksCount: this.chunks.length,
+      supplementalPdfChunksCount: supplementalChunks.length,
+      searchableSupplementalPdfChunksCount: supplementalChunks.filter(isSearchableChunk).length,
+      encodingBlockedSupplementalPdfChunksCount: encodingBlockedChunks.length,
+      encodingBlockedSupplementalPdfLaws: [...new Set(encodingBlockedChunks.map((chunk) => chunk.act_name))],
+      verificationPendingPdfLaws: new Set(
+        supplementalChunks
+          .filter((chunk) => chunkVerificationStatus(chunk) === 'verification_pending')
+          .map((chunk) => chunk.act_name)
+      ).size,
       versionWarning: this.versionWarning,
     };
   }
@@ -260,13 +332,14 @@ class LocalLegalRagStore {
 
     return matchingActNames
       .flatMap((actName) => this.sectionChunks.get(`${actName}::${normSec}`) || [])
+      .filter(({ chunk }) => isSearchableChunk(chunk))
       .sort((a, b) => a.index - b.index)
       .map(({ chunk }) => chunk);
   }
 
   bm25Search(queryTokens: string[], topK = 40): Array<{ chunk: EnrichedLegalChunk; score: number }> {
     this.ensureLoaded();
-    const N = this.chunks.length;
+    const N = this.searchableChunkCount;
     const k1 = 1.5;
     const b = 0.75;
     const scores = new Map<number, number>();
@@ -291,6 +364,30 @@ class LocalLegalRagStore {
       .map(([idx, score]) => ({ chunk: this.chunks[idx], score }));
   }
 
+  findNamedActs(query: string): string[] {
+    this.ensureLoaded();
+    const normalizedQuery = normalizeDigits(query).toLowerCase();
+    return [...this.actNames].filter((actName) => {
+      const normalizedActName = normalizeDigits(actName).toLowerCase();
+      const actNameWithoutYear = normalizedActName.replace(/,?\s*\d{4}.*$/, '').trim();
+      return (
+        normalizedQuery.includes(normalizedActName) ||
+        (actNameWithoutYear.length >= 10 && normalizedQuery.includes(actNameWithoutYear))
+      );
+    });
+  }
+
+  bm25SearchWithinActs(
+    queryTokens: string[],
+    actNames: string[],
+    topK = 5
+  ): Array<{ chunk: EnrichedLegalChunk; score: number }> {
+    const matchingActs = new Set(actNames);
+    return this.bm25Search(queryTokens, this.chunks.length)
+      .filter(({ chunk }) => matchingActs.has(chunk.act_name))
+      .slice(0, topK);
+  }
+
   domainIndexCandidates(domainKeys: string[], limitPerKey = 80): EnrichedLegalChunk[] {
     this.ensureLoaded();
     if (!this.indexMeta) return [];
@@ -303,7 +400,7 @@ class LocalLegalRagStore {
         if (seen.has(cid)) continue;
         seen.add(cid);
         const chunk = this.chunkById.get(cid);
-        if (chunk) out.push(chunk);
+        if (chunk && isSearchableChunk(chunk)) out.push(chunk);
       }
     }
     return out;
@@ -311,6 +408,14 @@ class LocalLegalRagStore {
 }
 
 const ragStore = new LocalLegalRagStore();
+
+function chunkVerificationStatus(chunk: EnrichedLegalChunk) {
+  const indexedStatus = chunk.verification_status ||
+    (chunk.text_integrity_status === 'source_verified' && chunk.verification_method === 'pdf_ocr_side_by_side'
+      ? 'verified'
+      : 'verification_pending');
+  return getLegalChunkVerificationStatus(chunk.chunk_id, indexedStatus);
+}
 
 export function getLegalRagStats() {
   return ragStore.getStats();
@@ -645,6 +750,8 @@ const VERIFIED_ACT_ANCHORS: ActAnchor[] = [
   },
 ];
 
+const MIN_RRF_SCORE_FOR_UNANCHORED_LAWS = 0.018;
+
 function summarizeLegalProvision(chunk: EnrichedLegalChunk): string {
   const clean = chunk.legal_text.replace(/\s+/g, ' ').trim();
   if (clean.length <= 240) return clean;
@@ -751,21 +858,21 @@ export function retrieveAndVerifyLaws(
       verified.push({
         chunk: bestChunk,
         rrfScore:
-          (rrfEntry?.score || 0) +
-          (anchor.categories.includes(offence.primaryCategory) ? 1 : 0.5),
+          (rrfEntry?.score || 0) + 0.015 +
+          (anchor.categories.includes(offence.primaryCategory) ? 0.005 : 0),
         role: anchor.role,
         relevanceNote: anchor.note,
       });
     }
   }
 
-  // Also add top RRF-ranked chunks if we have fewer than 3 verified laws, filtering out irrelevant acts
+  // Add relevant RRF candidates from the full indexed corpus; diversity is applied after scoring.
   const sortedRrf = [...rrfScores.values()].sort((a, b) => b.score - a.score);
   for (const item of sortedRrf) {
-    if (verified.length >= 4) break;
     const c = item.chunk;
-    if (!c.section_number_norm) continue;
-    const dedupKey = `${c.act_name}::${c.section_number_norm}`;
+    const dedupKey = c.section_number_norm
+      ? `${c.act_name}::${c.section_number_norm}`
+      : `${c.act_name}::${c.chunk_id}`;
     if (usedKeys.has(dedupKey)) continue;
 
     // Relevance filter: must share offence or concept with complaint
@@ -773,10 +880,18 @@ export function retrieveAndVerifyLaws(
       o.includes(offence.primaryCategory) || offence.primaryCategory.includes(o)
     );
     const sharesConcept = c.legal_concepts.some((lc) => understanding.legalConcepts.includes(lc));
-    if (!sharesOffence && !sharesConcept) continue;
-
-    // Avoid forcing निजामती सेवा ऐन onto corruption/revenue unless employee conduct
-    if (c.act_name.includes('निजामती सेवा ऐन') && offence.primaryCategory !== 'कर्मचारी आचरणसम्बन्धी कसुर') {
+    const matchesComplaintText = hasMeaningfulQueryOverlap(c, baseTokens, expandedTokens);
+    const matchingExtractedPage =
+      c.document_id?.startsWith('pdf-') === true &&
+      !c.section_number_norm &&
+      isSearchableChunk(c) &&
+      item.score >= 0.009 &&
+      matchesComplaintText;
+    if (
+      (!sharesOffence && !sharesConcept && !matchingExtractedPage) ||
+      !matchesComplaintText ||
+      (!matchingExtractedPage && item.score < MIN_RRF_SCORE_FOR_UNANCHORED_LAWS)
+    ) {
       continue;
     }
 
@@ -789,11 +904,21 @@ export function retrieveAndVerifyLaws(
     });
   }
 
-  // Sort: प्राथमिक first, then सहायक, then प्रक्रियागत
-  const roleOrder = { 'प्राथमिक': 0, 'सहायक': 1, 'प्रक्रियागत': 2 };
-  verified.sort((a, b) => roleOrder[a.role] - roleOrder[b.role] || b.rrfScore - a.rrfScore);
+  // Rank by relevance, then cap each law at two provisions to preserve cross-law coverage.
+  verified.sort((a, b) => b.rrfScore - a.rrfScore);
+  const balanced: VerifiedLawCandidate[] = [];
+  const perAct = new Map<string, number>();
+  for (const candidate of verified) {
+    const count = perAct.get(candidate.chunk.act_name) || 0;
+    if (count >= 2) continue;
+    if (chunkVerificationStatus(candidate.chunk) === 'rejected') continue;
+    balanced.push(candidate);
+    perAct.set(candidate.chunk.act_name, count + 1);
+    if (balanced.length >= 8) break;
+  }
 
-  return verified.slice(0, 5).map((v) => ({
+  return balanced
+    .map((v) => ({
     name: v.chunk.act_name,
     actYear: v.chunk.act_year || undefined,
     section: v.chunk.section_number
@@ -803,13 +928,103 @@ export function retrieveAndVerifyLaws(
     role: v.role,
     description: summarizeLegalProvision(v.chunk),
     relevance: v.relevanceNote,
-    verified: true,
+    verified: chunkVerificationStatus(v.chunk) === 'verified',
+    verificationStatus: chunkVerificationStatus(v.chunk),
     chunkId: v.chunk.chunk_id,
     amendmentStatus: v.chunk.amendment_status,
     score: Number(v.rrfScore.toFixed(4)),
     documentType: v.chunk.document_type,
+    sourcePage: v.chunk.source_page ?? undefined,
     sourceRepository: 'legal-knowledge',
-  }));
+    }));
+}
+
+function toQuestionLaw(chunk: EnrichedLegalChunk, score: number): SuggestedLaw {
+  const text = chunk.legal_text.replace(/\s+/g, ' ').trim();
+  return {
+    name: chunk.act_name,
+    actYear: chunk.act_year || undefined,
+    section: chunk.section_number
+      ? `${chunk.document_type === 'नियमावली' ? 'नियम' : 'दफा'} ${chunk.section_number}`
+      : undefined,
+    subsection: chunk.subsection_number ? `उपदफा ${chunk.subsection_number}` : undefined,
+    description: text.length > 3000 ? `${text.slice(0, 2997)}...` : text,
+    relevance: chunk.section_title || undefined,
+    verified: chunkVerificationStatus(chunk) === 'verified',
+    verificationStatus: chunkVerificationStatus(chunk),
+    chunkId: chunk.chunk_id,
+    amendmentStatus: chunk.amendment_status,
+    score: Number(score.toFixed(4)),
+    documentType: chunk.document_type,
+    sourcePage: chunk.source_page ?? undefined,
+    sourceRepository: 'legal-knowledge',
+  };
+}
+
+function containsSectionReference(chunk: EnrichedLegalChunk, sectionNumber: string): boolean {
+  const normalizedSection = normalizeDigits(sectionNumber).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const normalizedText = normalizeDigits(chunk.legal_text);
+  return new RegExp(`(?:दफा|नियम|धारा)\\s*${normalizedSection}(?![0-9])`).test(normalizedText);
+}
+
+export function isNvcMandateQuestion(query: string): boolean {
+  return (
+    /राष्ट्रिय\s*सतर्कता\s*केन्द्र|सतर्कता\s*केन्द्र|\bNVC\b/i.test(query) &&
+    /काम|कर्तव्य|अधिकार|भूमिका|जिम्मेवारी|गर्छ|कार्य|mandate|responsibilit|function/i.test(query)
+  );
+}
+
+export function retrieveLegalSourcesForQuestion(query: string): SuggestedLaw[] {
+  const normalizedQuery = normalizeDigits(query);
+  if (isNvcMandateQuestion(query)) {
+    return ragStore
+      .findExactSection('भ्रष्टाचार निवारण ऐन, २०५९', '३८')
+      .map((chunk) => toQuestionLaw(chunk, 1));
+  }
+
+  const namedActs = ragStore.findNamedActs(normalizedQuery);
+  if (namedActs.length > 0) {
+    const sectionNumber = normalizedQuery.match(/(?:दफा|नियम|धारा)\s*(\d+[क-ञ]?)/)?.[1];
+    const prioritizedSections =
+      !sectionNumber &&
+      namedActs.some((actName) => actName.includes('भ्रष्टाचार निवारण ऐन')) &&
+      /(छानबिन|छानविन|अनुसन्धान|प्रक्रिया|केन्द्र)/.test(normalizedQuery)
+        ? ['३८', '३७']
+        : [];
+    const exactChunks = (sectionNumber
+      ? namedActs.flatMap((actName) => ragStore.findExactSection(actName, sectionNumber))
+      : prioritizedSections.flatMap((section) =>
+          namedActs
+            .filter((actName) => actName.includes('भ्रष्टाचार निवारण ऐन'))
+            .flatMap((actName) => ragStore.findExactSection(actName, section))
+        )
+    ).map((chunk) => ({ chunk, score: 1 }));
+    const rankedChunks = ragStore
+      .bm25SearchWithinActs(tokenize(query), namedActs, 20)
+      .filter(
+        ({ chunk }) =>
+          !sectionNumber ||
+          chunk.section_number_norm === normalizeDigits(sectionNumber) ||
+          containsSectionReference(chunk, sectionNumber)
+      )
+      .slice(0, 5);
+    const uniqueChunks = new Map<string, { chunk: EnrichedLegalChunk; score: number }>();
+    for (const candidate of [...exactChunks, ...rankedChunks]) {
+      const existing = uniqueChunks.get(candidate.chunk.chunk_id);
+      if (!existing || candidate.score > existing.score) {
+        uniqueChunks.set(candidate.chunk.chunk_id, candidate);
+      }
+    }
+    return [...uniqueChunks.values()]
+      .slice(0, 5)
+      .filter(({ chunk }) => chunkVerificationStatus(chunk) !== 'rejected')
+      .map(({ chunk, score }) => toQuestionLaw(chunk, score));
+  }
+
+  const input = { description: query };
+  const understanding = understandComplaint(input);
+  if (understanding.legalConcepts.length === 0) return [];
+  return retrieveAndVerifyLaws(input, understanding, assessOffenceAndRisk(input, understanding));
 }
 
 export function analyzeComplaintWithLocalRag(input: ComplaintAnalysisInput): AiAnalysisResult {
@@ -845,12 +1060,17 @@ export function analyzeComplaintWithLocalRag(input: ComplaintAnalysisInput): AiA
   const summary = summaryParts.join('').slice(0, 700);
 
   let aiConfidence: 'उच्च' | 'मध्यम' | 'न्यून' = 'मध्यम';
-  let confidenceReason = 'स्थानीय कानूनी ज्ञानस्रोतबाट सम्बन्धित ऐन र दफा प्रमाणीकरण गरी विश्लेषण गरिएको छ।';
-  if (understanding.isIncomplete || suggestedLaws.length === 0) {
+  const hasVerifiedLaw = suggestedLaws.some((law) => law.verified);
+  let confidenceReason = hasVerifiedLaw
+    ? 'स्रोत प्रमाणीकरण भएका स्थानीय कानूनी अंशका आधारमा प्रारम्भिक विश्लेषण गरिएको छ।'
+    : 'सम्बन्धित कानूनी अंशको स्रोत प्रमाणीकरण बाँकी रहेकाले यो विश्लेषण प्रारम्भिक मात्र हो।';
+  if (understanding.isIncomplete || !hasVerifiedLaw) {
     aiConfidence = 'न्यून';
     confidenceReason = understanding.isIncomplete
       ? 'उजुरीमा पर्याप्त तथ्य र विवरण नखुलेकाले उच्च विश्वासका साथ कानूनी निष्कर्ष निकाल्न सकिएन।'
-      : 'उपलब्ध स्थानीय कानूनी स्रोतबाट प्रत्यक्ष सान्दर्भिक दफा पुष्टि हुन सकेन।';
+      : hasVerifiedLaw
+        ? confidenceReason
+        : 'स्थानीय स्रोतबाट सम्भावित कानूनी अंश भेटिए पनि तिनको स्रोत प्रमाणीकरण बाँकी छ; थप समीक्षा आवश्यक छ।';
   } else if (suggestedLaws.some((l) => l.role === 'प्राथमिक' && l.verified) && understanding.legalConcepts.length > 0) {
     aiConfidence = 'उच्च';
     confidenceReason = 'उजुरीको तथ्य, कानूनी अवधारणा र स्थानीय कानूनी ज्ञानस्रोतका वास्तविक दफाबीच प्रत्यक्ष मेल देखिएको छ।';
@@ -865,8 +1085,8 @@ export function analyzeComplaintWithLocalRag(input: ComplaintAnalysisInput): AiA
     identifiedOffences: offence.identifiedOffences,
     suggestedLaws,
     noVerifiedLawMessage:
-      suggestedLaws.length === 0
-        ? 'उपलब्ध स्थानीय कानूनी स्रोतबाट सान्दर्भिक दफा पुष्टि हुन सकेन।'
+      !hasVerifiedLaw
+        ? 'स्थानीय स्रोतका सम्भावित सान्दर्भिक अंश भेटिएका छन्, तर स्रोत प्रमाणीकरण नभएकाले तिनलाई प्रमाणित कानुनी आधार मान्न मिल्दैन।'
         : undefined,
     requiredDocuments: procedure.requiredDocuments,
     committeeDecision: procedure.committeeDecision,

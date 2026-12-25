@@ -86,6 +86,31 @@ export interface ComplaintAssignmentHistory {
   recordedAt?: string;
 }
 
+export interface BulkAssignmentRecordResult {
+  complaintId: string;
+  registrationNumber: string;
+  assignedTo: string;
+  officerName: string;
+  message?: string;
+}
+
+export interface BulkAssignmentErrorResult {
+  complaintId: string;
+  registrationNumber: string;
+  error: string;
+}
+
+export interface BulkAssignmentResult {
+  success: boolean;
+  requested: number;
+  count: number;
+  assignments: BulkAssignmentRecordResult[];
+  duplicates: BulkAssignmentRecordResult[];
+  errors: BulkAssignmentErrorResult[];
+  warnings: BulkAssignmentErrorResult[];
+  message?: string;
+}
+
 export interface ComplaintStatusHistory {
   historyId: string;
   complaintId: string;
@@ -136,6 +161,61 @@ export interface Project {
   mahashakha?: string;
   created_by?: string;
   created_at?: string;
+}
+
+export type ProjectMonitoringCheckKey =
+  | 'goal_alignment'
+  | 'feasibility_study'
+  | 'baseline_indicators'
+  | 'monitoring_indicators'
+  | 'approved_design'
+  | 'material_quality'
+  | 'workmanship_quality'
+  | 'quality_control'
+  | 'on_schedule'
+  | 'work_schedule'
+  | 'budget_compliance'
+  | 'cost_variation'
+  | 'procurement_compliance'
+  | 'contractor_selection'
+  | 'contract_completeness'
+  | 'environmental_safeguards'
+  | 'beneficiary_participation'
+  | 'expected_benefits'
+  | 'sustainability_plan';
+
+export interface ProjectMonitoringCheck {
+  answer: '' | 'yes' | 'no';
+  comment: string;
+}
+
+export interface ProjectMonitoringRecord {
+  id: string;
+  projectName: string;
+  province: string;
+  district: string;
+  localLevel: string;
+  wardNo: string;
+  implementingAgency: string;
+  contractor: string;
+  contractNumber: string;
+  contractDate: string;
+  startDate: string;
+  expectedCompletionDate: string;
+  approvedCostLakh: number;
+  expenditureLakh: number;
+  physicalProgress: number;
+  monitoringDate: string;
+  monitoringTeam: string;
+  checks: Record<ProjectMonitoringCheckKey, ProjectMonitoringCheck>;
+  overallObservation: string;
+  recommendation: string;
+  shakha?: string;
+  mahashakha?: string;
+  createdBy?: string;
+  createdAt?: string;
+  updatedBy?: string;
+  updatedAt?: string;
 }
 
 export interface TechnicalExaminer {
@@ -383,6 +463,8 @@ export interface SuggestedLaw {
   description: string;
   relevance?: string;
   verified?: boolean;
+  verificationStatus?: 'verification_pending' | 'verified' | 'rejected';
+  sourcePage?: number | string;
   chunkId?: string;
   amendmentStatus?: string;
   score?: number;
@@ -509,6 +591,7 @@ export type NavTabId =
   | 'hotline'
   | 'online_complaints'
   | 'technical_projects'
+  | 'project_monitoring'
   | 'technical_examiners'
   | 'employee_monitoring'
   | 'citizen_charter'
