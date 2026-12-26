@@ -42,7 +42,7 @@ test('Netlify AI analyze function rejects invalid JSON input', async () => {
   assert.equal(parsed.error?.code, 'INVALID_DESCRIPTION');
 });
 
-test('Netlify AI analyze function returns source-safe hosted fallback', async () => {
+test('Netlify AI analyze function uses bundled hosted retrieval', async () => {
   const response = await handler({
     httpMethod: 'POST',
     body: JSON.stringify({
@@ -55,5 +55,5 @@ test('Netlify AI analyze function returns source-safe hosted fallback', async ()
     source?: string;
   };
   assert.equal(parsed.success, true);
-  assert.equal(parsed.source, 'fallback');
+  assert.equal(parsed.source, 'local-rag');
 });
