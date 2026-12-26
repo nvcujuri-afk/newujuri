@@ -8,6 +8,11 @@
 
 [functions]
   node_bundler = "esbuild"
+
+[functions.ai-analyze]
+  included_files = []
+
+[functions.ai-institutional-decisions]
   included_files = [
     "nepal_laws_local_ai/laws_chunks.jsonl",
     "nepal_laws_local_ai/project_pdf_chunks.jsonl",

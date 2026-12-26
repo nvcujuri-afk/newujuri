@@ -238,6 +238,7 @@ export async function analyzeComplaintWithAi(
 
   let resp: Response | null = null;
   let directError: unknown = null;
+  let gatewayFailure = false;
   for (const endpoint of ['/.netlify/functions/ai-analyze', '/api/ai/analyze']) {
     try {
       const candidate = await fetch(endpoint, {
@@ -249,6 +250,7 @@ export async function analyzeComplaintWithAi(
         resp = candidate;
         break;
       }
+      gatewayFailure ||= [502, 503, 504].includes(candidate.status);
       directError = candidate;
     } catch (error) {
       directError = error;
@@ -256,6 +258,39 @@ export async function analyzeComplaintWithAi(
   }
 
   if (!resp) {
+    if (gatewayFailure) {
+      const location = [payload.district, payload.location].filter(Boolean).join(', ');
+      return {
+        priority: 'मध्यम',
+        priorityReason: 'Hosted AI gateway अस्थायी रूपमा उपलब्ध भएन।',
+        classification: 'अन्य',
+        summary: `${location ? `${location} क्षेत्रसँग सम्बन्धित ` : ''}उजुरीको प्रारम्भिक तथ्य प्रस्तुत गरिएको छ। Hosted AI gateway ले अस्थायी रूपमा उत्तर दिन नसकेकोले प्रमाणित कानुनी निष्कर्ष देखाइएको छैन।`,
+        identifiedOffences: [],
+        suggestedLaws: [],
+        noVerifiedLawMessage: 'Hosted AI सेवा अस्थायी रूपमा उपलब्ध भएन।',
+        requiredDocuments: [
+          'उजुरीसँग सम्बन्धित आधिकारिक पत्र वा निर्णय',
+          'सम्बन्धित लागत, खरीद वा नियुक्ति कागजात',
+          'घटनाको मिति, स्थान तथा जिम्मेवारी पुष्टि',
+        ],
+        committeeDecision: 'थप प्रमाण तथा कानूनी राय आवश्यक',
+        alternativeDecisions: [],
+        decisionRationale: 'AI gateway असफल हुँदा निश्चित कानूनी निर्णय दिनु उपयुक्त हुँदैन।',
+        investigationProcedure: 'उजुरीका तथ्य प्रमाणित कागजातबाट पुष्टि गराएर सम्बन्धित कानूनी राय लिनुहोस्।',
+        legalAndProceduralReferences: [],
+        aiConfidence: 'न्यून',
+        confidenceReason: 'Hosted AI gateway असफल भएकोले source-backed confidence उपलब्ध छैन।',
+        disclaimer: 'यो कानूनी राय वा अन्तिम निर्णय होइन।',
+        source: 'fallback',
+        modelUsed: 'hosted-gateway-fallback',
+        semanticUnderstanding: {
+          allegedConduct: payload.description,
+          involvedAssetOrAmount: 'उल्लेख नभएको',
+          accusedRoleLabel: payload.accused || 'जिम्मेवारी पुष्टि बाँकी',
+          legalConcepts: [],
+        },
+      };
+    }
     throw new Error(
       directError instanceof Response && directError.status
         ? `AI विश्लेषण सेवामा त्रुटि देखियो। (HTTP ${directError.status})`
