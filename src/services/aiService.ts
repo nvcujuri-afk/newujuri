@@ -236,11 +236,32 @@ export async function analyzeComplaintWithAi(
           currentDate: input.currentDate?.trim() || undefined,
         };
 
-  const resp = await fetch('/api/ai/analyze', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  let resp: Response | null = null;
+  let directError: unknown = null;
+  for (const endpoint of ['/.netlify/functions/ai-analyze', '/api/ai/analyze']) {
+    try {
+      const candidate = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (candidate.ok) {
+        resp = candidate;
+        break;
+      }
+      directError = candidate;
+    } catch (error) {
+      directError = error;
+    }
+  }
+
+  if (!resp) {
+    throw new Error(
+      directError instanceof Response && directError.status
+        ? `AI विश्लेषण सेवामा त्रुटि देखियो। (HTTP ${directError.status})`
+        : 'AI विश्लेषण सेवामा त्रुटि देखियो।'
+    );
+  }
 
   if (!resp.ok) {
     let errMsg = 'AI विश्लेषण सेवामा त्रुटि देखियो।';
