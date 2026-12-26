@@ -35,10 +35,13 @@ import type {
 import { exportComplaintsToExcel, statusLabelNepali } from '../utils/exportUtils';
 import {
   buildCentralReport,
+  buildExecutiveReportSummary,
   type CentralReportId,
   type CentralReportPayload,
+  type ReportBuilderModuleId,
   validateCentralReportDateRange,
 } from '../utils/centralReports';
+import { PROVINCES } from '../data/nepalData';
 import {
   downloadCentralReportWorkbook,
   openCentralReportPrintWindow,
@@ -409,6 +412,13 @@ export function ReportsView({
   const [filterStatus, setFilterStatus] = useState('all');
   const [reportDateFrom, setReportDateFrom] = useState('');
   const [reportDateTo, setReportDateTo] = useState('');
+  const [builderModules, setBuilderModules] = useState<ReportBuilderModuleId[]>([
+    'complaints',
+    'charters',
+    'empMonitoring',
+    'surveys',
+  ]);
+  const [builderProvince, setBuilderProvince] = useState<string>('all');
   const dateRangeValidation = useMemo(
     () => validateCentralReportDateRange(reportDateFrom, reportDateTo),
     [reportDateFrom, reportDateTo]
@@ -867,6 +877,131 @@ export function ReportsView({
         </div>
       </section>
 
+      {/* Dynamic Report Builder & Automatic Executive Summary */}
+      <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Dynamic Report Builder तथा Executive Summary
+            </h2>
+            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+              आवश्यक मोड्युल र प्रदेश छानी ड्यासबोर्डकै एउटै गणना तर्कमा आधारित कार्यकारी सारांश तयार गर्नुहोस्
+            </p>
+          </div>
+          <div className="no-print flex items-center gap-2">
+            <select
+              value={builderProvince}
+              onChange={(e) => setBuilderProvince(e.target.value)}
+              aria-label="प्रतिवेदन प्रदेश फिल्टर"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="all">सबै प्रदेश</option>
+              {Object.values(PROVINCES).map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B5698] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#144377]"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Print-Ready प्रतिवेदन
+            </button>
+          </div>
+        </div>
+
+        <div className="no-print mb-3 flex flex-wrap gap-2">
+          {(
+            [
+              { id: 'complaints', label: 'उजुरी व्यवस्थापन' },
+              { id: 'charters', label: 'नागरिक बडापत्र' },
+              { id: 'empMonitoring', label: 'समय/पोशाक अनुगमन' },
+              { id: 'surveys', label: 'सेवाग्राही सर्वेक्षण' },
+              { id: 'projects', label: 'प्राविधिक परीक्षण' },
+            ] as const
+          ).map((mod) => {
+            const checked = builderModules.includes(mod.id);
+            return (
+              <label
+                key={mod.id}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                  checked
+                    ? 'border-[#1B5698] bg-blue-50 text-[#1B5698] dark:border-blue-500 dark:bg-blue-950/40 dark:text-blue-300'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-400'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() =>
+                    setBuilderModules((prev) =>
+                      prev.includes(mod.id)
+                        ? prev.filter((item) => item !== mod.id)
+                        : [...prev, mod.id]
+                    )
+                  }
+                  className="rounded border-slate-300"
+                />
+                {mod.label}
+              </label>
+            );
+          })}
+        </div>
+
+        {(() => {
+          const execSummary = buildExecutiveReportSummary({
+            sourceData: activeRangeData || {
+              complaints: allComplaints,
+              surveys,
+              charters,
+              empMonitoring,
+              projects,
+            },
+            selectedModules: builderModules,
+            provinceFilter: builderProvince,
+          });
+          return (
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950/50">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 dark:border-slate-800">
+                <span className="font-semibold text-slate-800 dark:text-slate-100">
+                  कार्यकारी सारांश ({execSummary.provinceLabel})
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  छानिएका मोड्युल: {latinToDevanagari(execSummary.totalModulesSelected)}
+                </span>
+              </div>
+              {execSummary.metrics.length > 0 && (
+                <div className="mt-2.5 grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
+                  {execSummary.metrics.map((m) => (
+                    <div
+                      key={m.label}
+                      className="rounded-md border border-slate-200 bg-white px-2.5 py-2 dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      <p className="text-[10px] text-slate-500">{m.label}</p>
+                      <p className="mt-0.5 text-sm font-bold text-slate-900 tabular-nums dark:text-white">
+                        {m.value}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {execSummary.bullets.length === 0 ? (
+                <p className="mt-2 text-slate-500">कम्तीमा एउटा मोड्युल छनोट गर्नुहोस्।</p>
+              ) : (
+                <ul className="mt-2.5 space-y-1 text-slate-700 dark:text-slate-300">
+                  {execSummary.bullets.map((b, i) => (
+                    <li key={i}>• {b}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          );
+        })()}
+      </section>
+
       <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -1031,7 +1166,7 @@ export function ReportsView({
             >
               <option value="all">सबै अवस्था</option>
               <option value="pending">काम बाँकी</option>
-              <option value="progress">चालु</option>
+              <option value="process">चालु</option>
               <option value="resolved">फर्छ्यौट</option>
             </select>
             <button

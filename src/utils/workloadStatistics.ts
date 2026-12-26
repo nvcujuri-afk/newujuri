@@ -1,4 +1,5 @@
 import type { Complaint, ComplaintStatus } from '../types/nvc';
+import { normalizeComplaintStatus } from '../services/complaintSheetMapper';
 import {
   canonicalMahashakha,
   canonicalShakha,
@@ -48,10 +49,10 @@ export interface WorkloadStatistics {
 }
 
 export function normalizeWorkloadStatus(rawStatus?: string | null): NormalizedWorkloadStatus {
-  const status = String(rawStatus || '').trim().toLowerCase();
-  if (status === 'चालु' || status === 'process') return 'CURRENT';
-  if (status === 'काम बाँकी' || status === 'pending') return 'PENDING';
-  if (status === 'फर्छ्यौट' || status === 'resolved') return 'RESOLVED';
+  const status = normalizeComplaintStatus(rawStatus);
+  if (status === 'process') return 'CURRENT';
+  if (status === 'pending') return 'PENDING';
+  if (status === 'resolved') return 'RESOLVED';
   return 'UNKNOWN';
 }
 
@@ -114,7 +115,7 @@ function statusFilterMatches(
   selected: ComplaintStatus | 'all',
 ): boolean {
   if (selected === 'all') return true;
-  if (selected === 'progress') return status === 'CURRENT';
+  if (selected === 'process') return status === 'CURRENT';
   return status === selected.toUpperCase();
 }
 

@@ -147,7 +147,7 @@ test('applies filter status aliases and date shifts across 31/32-day Nepali mont
     today: '2083-04-01',
     division: '',
     branch: '',
-    status: 'progress',
+    status: 'process',
     complexity: 'all',
     source: 'all',
     complaints: [

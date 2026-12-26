@@ -15,6 +15,9 @@
     "parse:procurement-ocr": "python scripts/parsePublicProcurementOcr.py",
     "repair:procurement-act": "python scripts/repairPublicProcurementActOcr.py",
     "rebuild:legal-index": "tsx scripts/rebuildLegalIndex.ts",
+    "build:legal-vectors": "tsx scripts/buildLegalEmbeddings.ts",
+    "build:legal-all": "tsx scripts/promoteLegalIndexes.ts",
+    "evaluate:legal-rag": "tsx scripts/evaluateLegalRag.ts",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"
   },

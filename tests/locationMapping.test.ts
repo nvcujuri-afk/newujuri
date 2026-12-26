@@ -21,12 +21,16 @@ import {
   prepareEmployeeMonitoringDashboardReport,
   prepareSurveyDashboardReport,
 } from '../src/utils/dashboardReportData';
+import { joinDistrictStatsById } from '../src/utils/districtMapData';
 
 test('normalizes accepted district and province spellings and preserves unknown names', () => {
   assert.equal(normalizeDistrictName('  बाग्लुङ  '), 'बागलुङ');
   assert.equal(normalizeDistrictName('बागलुङ'), 'बागलुङ');
   assert.equal(normalizeDistrictName('बाग्लुङ जिल्ला'), 'बागलुङ');
   assert.equal(normalizeDistrictName('बागलुङप्रान्त'), 'बागलुङप्रान्त');
+  assert.equal(normalizeDistrictName('MUSTANG District'), 'मुस्ताङ');
+  assert.equal(normalizeDistrictName('TEHRATHUM, जिल्ला'), 'तेह्रथुम');
+  assert.equal(normalizeDistrictName('MAKWANPUR जिल्ला'), 'मकवानपुर');
   assert.equal(normalizeProvinceName('बाग्मती'), 'बागमती प्रदेश');
   assert.equal(normalizeProvinceName('बागमती'), 'बागमती प्रदेश');
   assert.equal(normalizeProvinceName('बाग्मती प्रदेश'), 'बागमती प्रदेश');
@@ -38,6 +42,9 @@ test('normalizes accepted district and province spellings and preserves unknown 
 
 test('uses existing stable IDs and validates district-province relationships', () => {
   assert.equal(getDistrictId('बाग्लुङ'), 'BAGLUNG');
+  assert.equal(getDistrictId('MUSTANG'), 'MUSTANG');
+  assert.equal(getDistrictId('TEHRATHUM'), 'TEHRATHUM');
+  assert.equal(getDistrictId('MAKWANPUR'), 'MAKWANPUR');
   assert.equal(getProvinceId('बाग्मती'), 3);
   assert.equal(getProvinceForDistrict('बाग्लुङ'), 'गण्डकी प्रदेश');
   assert.equal(getCanonicalProvinceName('बागमती', 'बाग्लुङ'), 'गण्डकी प्रदेश');
@@ -53,6 +60,17 @@ test('uses existing stable IDs and validates district-province relationships', (
   districtEntries.forEach(([provinceId, district]) => {
     assert.equal(getProvinceForDistrict(district), PROVINCES[provinceId]);
   });
+});
+
+test('joins district dashboard stats by stable district ID', () => {
+  const joined = joinDistrictStatsById({
+    बाग्लुङ: { count: 2 },
+    काठमाडौं: { count: 3 },
+  });
+
+  assert.equal(joined.get('BAGLUNG')?.count, 2);
+  assert.equal(joined.get('KATHMANDU')?.count, 3);
+  assert.equal(joined.has('बाग्लुङ'), false);
 });
 
 test('location search matches both spellings in either direction', () => {

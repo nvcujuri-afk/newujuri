@@ -1,3 +1,5 @@
+import { getCanonicalProvinceName } from '../data/nepalData';
+import { normalizeStatusCode } from '../services/complaintSheetMapper';
 import type {
   CitizenCharterMonitoringRecord,
   Complaint,
@@ -97,8 +99,9 @@ export interface CentralReportInput {
 
 const COMPLAINT_STATUSES: Record<Complaint['status'], string> = {
   pending: 'बाँकी',
-  progress: 'प्रक्रियामा',
+  process: 'प्रक्रियामा',
   resolved: 'फर्छ्यौट',
+  unknown: 'अज्ञात स्थिति',
 };
 
 const EMPLOYEE_CATEGORIES = [
@@ -201,9 +204,12 @@ function reportFiscalLabel(fiscalYear: FiscalYearFilter): string {
 function filterByFiscalYear<T>(
   records: readonly T[],
   dateFor: (record: T) => string | null | undefined,
-  fiscalYear: FiscalYearFilter
+  fiscalYear: FiscalYearFilter,
+  includeInvalidForAll = false
 ): T[] {
-  return records.filter((record) => matchesFiscalYear(dateFor(record), fiscalYear));
+  return records.filter((record) =>
+    matchesFiscalYear(dateFor(record), fiscalYear, includeInvalidForAll)
+  );
 }
 
 function countBy<T>(records: readonly T[], labelFor: (record: T) => string): Array<[string, number]> {
@@ -484,7 +490,12 @@ function buildSurveyReport(input: CentralReportInput): CentralReportPayload {
 }
 
 function buildCharterReport(input: CentralReportInput): CentralReportPayload {
-  const sourceRecords = filterByFiscalYear(input.charters, (record) => record.m_date, input.fiscalYear)
+  const sourceRecords = filterByFiscalYear(
+    input.charters,
+    (record) => record.m_date,
+    input.fiscalYear,
+    true
+  )
     .filter((record) => withinDateRange(record.m_date, input.dateRange));
   const integrity = deduplicateCitizenCharterRecords(sourceRecords);
   const records = integrity.records;
@@ -860,7 +871,7 @@ function buildComparativeReport(input: CentralReportInput): CentralReportPayload
                 isInStartYear(complaintDecisionDate(item), startYear) &&
                 withinDateRange(complaintDecisionDate(item), input.dateRange)
             ).length,
-            records.filter((item) => item.status === 'progress').length,
+            records.filter((item) => item.status === 'process').length,
             records.filter((item) => item.status === 'pending').length,
           ];
         })
@@ -904,4 +915,110 @@ export function buildCentralReport(
     report.dateRangeLabel = `${formatBSDateDisplay(input.dateRange.from)} देखि ${formatBSDateDisplay(input.dateRange.to)} सम्म`;
   }
   return report;
+}
+
+export type ReportBuilderModuleId =
+  | 'complaints'
+  | 'charters'
+  | 'empMonitoring'
+  | 'surveys'
+  | 'projects';
+
+export interface ExecutiveReportSummaryResult {
+  totalModulesSelected: number;
+  provinceLabel: string;
+  bullets: string[];
+  metrics: Array<{ label: string; value: string }>;
+}
+
+export function buildExecutiveReportSummary(params: {
+  sourceData: CentralReportSourceData;
+  selectedModules: ReportBuilderModuleId[];
+  provinceFilter?: string;
+}): ExecutiveReportSummaryResult {
+  const { sourceData, selectedModules, provinceFilter = 'all' } = params;
+  const bullets: string[] = [];
+  const metrics: Array<{ label: string; value: string }> = [];
+
+  const matchesProvince = (prov?: string, dist?: string) => {
+    if (provinceFilter === 'all') return true;
+    const p = getCanonicalProvinceName(prov, dist);
+    return p === provinceFilter;
+  };
+
+  if (selectedModules.includes('complaints')) {
+    const scoped = sourceData.complaints.filter((c) => matchesProvince(c.province, c.district));
+    const resolved = scoped.filter((c) => normalizeStatusCode(String(c.status)) === 'resolved').length;
+    const active = scoped.length - resolved;
+    const rate = scoped.length > 0 ? Math.round((resolved / scoped.length) * 100) : 0;
+    metrics.push(
+      { label: 'कुल उजुरी', value: latinToDevanagari(scoped.length) },
+      { label: 'फर्छ्यौट दर', value: `${latinToDevanagari(rate)}%` }
+    );
+    bullets.push(
+      `उजुरी व्यवस्थापन: कुल ${latinToDevanagari(scoped.length)} उजुरीमध्ये ${latinToDevanagari(resolved)} फर्छ्यौट (${latinToDevanagari(rate)}%) र ${latinToDevanagari(active)} चालु/बाँकी छन्।`
+    );
+  }
+
+  if (selectedModules.includes('charters')) {
+    const scoped = sourceData.charters.filter((c) => matchesProvince(c.m_pradesh, c.m_jilla));
+    const charterReport = prepareCitizenCharterDashboardReport(scoped);
+    const clearCount = charterReport.summary.clearCharterCount;
+    const clearRate = scoped.length > 0 ? Math.round(charterReport.summary.clearPercent) : 0;
+    metrics.push({ label: 'बडापत्र अनुगमन', value: latinToDevanagari(scoped.length) });
+    bullets.push(
+      `नागरिक बडापत्र: ${latinToDevanagari(scoped.length)} कार्यालय अनुगमनमध्ये ${latinToDevanagari(clearCount)} (${latinToDevanagari(clearRate)}%) मा बडापत्र स्पष्ट देखिएको छ।`
+    );
+  }
+
+  if (selectedModules.includes('empMonitoring')) {
+    const scoped = sourceData.empMonitoring.filter((e) => matchesProvince(e.province, e.district));
+    const violations = scoped.reduce(
+      (sum, r) =>
+        sum +
+        Number(r.uniformViolationCount || 0) +
+        Number(r.timeViolationCount || 0) +
+        Number(r.previousAbsenceViolationCount || 0) +
+        Number(r.notFoundViolationCount || 0),
+      0
+    );
+    metrics.push({ label: 'समय/पोशाक अनुगमन', value: latinToDevanagari(scoped.length) });
+    bullets.push(
+      `समय/पोशाक अनुगमन: ${latinToDevanagari(scoped.length)} अनुगमनमा कुल ${latinToDevanagari(violations)} कैफियत अभिलेख गरिएको छ।`
+    );
+  }
+
+  if (selectedModules.includes('surveys')) {
+    const scoped = sourceData.surveys.filter((s) => matchesProvince(s.pradesh, s.jilla));
+    const report = prepareSurveyDashboardReport(scoped);
+    const satRate =
+      report.summary.satisfaction.rate !== null
+        ? Math.round(report.summary.satisfaction.rate)
+        : null;
+    metrics.push({
+      label: 'सेवाग्राही सन्तुष्टि',
+      value: satRate !== null ? `${latinToDevanagari(satRate)}%` : 'उपलब्ध छैन',
+    });
+    bullets.push(
+      `सेवाग्राही सर्वेक्षण: ${latinToDevanagari(scoped.length)} प्रतिक्रिया सङ्कलन${
+        satRate !== null ? ` (सन्तुष्टि सूचकाङ्क ${latinToDevanagari(satRate)}%)` : ''
+      }।`
+    );
+  }
+
+  if (selectedModules.includes('projects')) {
+    const scoped = sourceData.projects;
+    const resolved = scoped.filter((p) => p.status === 'resolved').length;
+    metrics.push({ label: 'प्राविधिक परीक्षण', value: latinToDevanagari(scoped.length) });
+    bullets.push(
+      `प्राविधिक परीक्षण: ${latinToDevanagari(scoped.length)} आयोजनामध्ये ${latinToDevanagari(resolved)} सम्पन्न भएका छन्।`
+    );
+  }
+
+  return {
+    totalModulesSelected: selectedModules.length,
+    provinceLabel: provinceFilter === 'all' ? 'सबै प्रदेश' : provinceFilter,
+    bullets,
+    metrics,
+  };
 }

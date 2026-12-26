@@ -17,8 +17,12 @@ import { analyzeInstitutionalDecisions } from './src/services/institutionalDecis
 import { fetchOfficialComplaints } from './src/services/officialComplaintSource';
 import type { Complaint } from './src/types/nvc';
 import { chatWithOllama, checkOllamaStatus, enhanceAnalysisWithOllama } from './src/services/ollamaService';
-import { retrieveLegalSourcesForQuestion } from './src/services/legalRag';
+import {
+  retrieveHybridLegalSourcesForQuestion,
+  retrieveLegalSourcesForQuestion,
+} from './src/services/legalRag';
 import { retrieveProceduralKnowledge } from './src/services/procedureRag';
+import { routeAiQuery } from './src/services/aiQueryRouter';
 import {
   getLegalTextAuditReport,
   getProjectPdfReviewChunks,
@@ -34,6 +38,13 @@ const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
   app.use(express.json({ limit: '2mb' }));
 
   // Warm up local legal RAG index at startup
@@ -129,15 +140,23 @@ async function startServer() {
         typeof req.body?.currentDate === 'string'
           ? req.body.currentDate.trim() || undefined
           : undefined;
-      const ragResult = retrieveLegalKnowledge(message, { complaintDate, currentDate });
-      const legalSources = retrieveLegalSourcesForQuestion(message);
-      const proceduralSources = retrieveProceduralKnowledge(message);
+      const route = routeAiQuery(message);
+      const ragResult = route.useLegalSources
+        ? retrieveLegalKnowledge(message, { complaintDate, currentDate })
+        : null;
+      const legalSources = route.useLegalSources
+        ? await retrieveHybridLegalSourcesForQuestion(message)
+        : [];
+      const proceduralSources = route.useLegalSources
+        ? retrieveProceduralKnowledge(message)
+        : [];
       const result = await chatWithOllama(
         message,
-        contextSummary,
-        history,
+        route.useComplaintContext ? contextSummary : '',
+        route.useHistory ? history : [],
         legalSources,
-        proceduralSources
+        proceduralSources,
+        route.intent
       );
       if (!result.ok) {
         res.status(503).json({
@@ -153,7 +172,8 @@ async function startServer() {
         model: result.model,
         retrievedSources: legalSources,
         retrievedProcedures: proceduralSources,
-        centralRag: ragResult.centralRag,
+        intent: route.intent,
+        centralRag: ragResult?.centralRag,
       });
     } catch (error) {
       console.error('Local AI chat error:', error);

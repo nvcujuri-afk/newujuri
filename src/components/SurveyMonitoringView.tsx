@@ -74,6 +74,7 @@ import {
   type DashboardChartType,
 } from './ui/CyclingDashboardChart';
 import { useNepalDistrictFeatures } from './HotspotMapView';
+import { DashboardChartTooltip } from './ui/DashboardChartTooltip';
 
 type SurveyField = keyof SurveyRecord;
 type QuickFilter = 'all' | 'satisfied' | 'unsatisfied' | 'charter' | 'on_time' | 'bribe';
@@ -292,6 +293,7 @@ export function SurveyMonitoringView({
   const [ascending, setAscending] = useState(false);
   const [page, setPage] = useState(1);
   const [analysisQuestionIndex, setAnalysisQuestionIndex] = useState(0);
+  const [hoveredQuestionIndex, setHoveredQuestionIndex] = useState<number | null>(null);
   const [mapZoom, setMapZoom] = useState(1);
   const [hoveredDistrict, setHoveredDistrict] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
@@ -311,6 +313,7 @@ export function SurveyMonitoringView({
   const [activeVoiceField, setActiveVoiceField] = useState<SpeechField | ''>('');
   const [pptxExporting, setPptxExporting] = useState(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const questionChartRef = useRef<HTMLDivElement | null>(null);
   const mapReportRef = useRef<HTMLElement | null>(null);
   const canManageRecords = user.role === 'admin';
 
@@ -425,7 +428,8 @@ export function SurveyMonitoringView({
   const isNegativeSatisfactionQuestion = selectedQuestion.column === 'santushti_negative';
   const selectedQuestionAnalysis = reportData.questionAnalyses[analysisQuestionIndex];
   const questionCounts = selectedQuestionAnalysis.options.map((option) => option.count);
-  const questionTotal = selectedQuestionAnalysis.total;
+  const questionDenominator = selectedQuestionAnalysis.respondentCount;
+  const activeQuestionIndex = hoveredQuestionIndex;
   const highestQuestionCount = Math.max(0, ...questionCounts);
   const hasQuestionAnswers = questionCounts.some((count) => count > 0);
 
@@ -572,6 +576,16 @@ export function SurveyMonitoringView({
   };
 
   useEffect(() => () => recognitionRef.current?.stop(), []);
+
+  useEffect(() => {
+    const clearOutsideTooltip = (event: PointerEvent) => {
+      if (!questionChartRef.current?.contains(event.target as Node)) {
+        setHoveredQuestionIndex(null);
+      }
+    };
+    document.addEventListener('pointerdown', clearOutsideTooltip);
+    return () => document.removeEventListener('pointerdown', clearOutsideTooltip);
+  }, []);
 
   const openNew = () => {
     setEditing(null);
@@ -1005,7 +1019,7 @@ export function SurveyMonitoringView({
       {aiSummary && <section className="rounded-xl border border-blue-200 bg-blue-50/60 p-4 text-sm leading-6 text-slate-700 dark:border-blue-900 dark:bg-blue-950/20 dark:text-slate-200">{aiSummary}</section>}
 
       {filterOpen ? (
-        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <section ref={questionChartRef} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
             <div>
               <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">तथ्याङ्क फिल्टर</h2>
@@ -1201,6 +1215,8 @@ export function SurveyMonitoringView({
                   donutInnerRadiusRatio={13 / 18}
                   donutThicknessMultiplier={1.5}
                   formatValue={latinToDevanagari}
+                  tooltipDenominators={summary.total}
+                  tooltipDescription="वैध उत्तरदाता"
                 />
                 <div className="space-y-2 text-xs">
                   {[
@@ -1246,6 +1262,8 @@ export function SurveyMonitoringView({
                 plotSizeClassName="mt-4 h-44 w-full"
                 stacked
                 formatValue={latinToDevanagari}
+                tooltipDenominators={provinceStats.map((item) => item.total)}
+                tooltipDescription="प्रदेशगत वैध उत्तरदाता"
               />
               <div className="mt-2 flex justify-center gap-4 text-[10px] text-slate-500">
                 <span><i className="mr-1 inline-block h-2 w-2 bg-emerald-600" />सन्तुष्ट</span>
@@ -1282,6 +1300,8 @@ export function SurveyMonitoringView({
                   donutInnerRadiusRatio={13 / 18}
                   donutThicknessMultiplier={1.5}
                   formatValue={latinToDevanagari}
+                  tooltipDenominators={genderCounts.reduce((sum, count) => sum + count, 0)}
+                  tooltipDescription="कुल उत्तरदाता"
                 />
                 <div className="space-y-2 text-xs">
                   {SURVEY_OPTIONS.gender.map((gender, index) => (
@@ -1304,7 +1324,10 @@ export function SurveyMonitoringView({
               </div>
               <select
                 value={analysisQuestionIndex}
-                onChange={(event) => setAnalysisQuestionIndex(Number(event.target.value))}
+                onChange={(event) => {
+                  setAnalysisQuestionIndex(Number(event.target.value));
+                  setHoveredQuestionIndex(null);
+                }}
                 className="monitoring-input w-auto min-w-56"
                 aria-label="विश्लेषणका लागि प्रश्न छान्नुहोस्"
               >
@@ -1333,17 +1356,20 @@ export function SurveyMonitoringView({
                   )}
                   {selectedQuestion.options.map((option, index) => {
                     const count = questionCounts[index] || 0;
-                    const width = questionTotal ? (count / questionTotal) * 100 : 0;
+                    const width = questionDenominator ? (count / questionDenominator) * 100 : 0;
                     const isHighest = isNegativeSatisfactionQuestion && count > 0 && count === highestQuestionCount;
-                    const percentage = questionTotal ? (count / questionTotal) * 100 : 0;
+                    const percentage = questionDenominator ? (count / questionDenominator) * 100 : 0;
                     return (
                       <div
                         key={option}
-                        className={`grid items-center gap-2 ${
+                        className={`relative grid items-center gap-2 ${
                           isNegativeSatisfactionQuestion
                             ? 'grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(120px,180px)_minmax(0,1fr)_45px_60px]'
                             : 'sm:grid-cols-[180px_1fr_45px]'
                         }`}
+                        onPointerEnter={() => setHoveredQuestionIndex(index)}
+                        onPointerLeave={() => setHoveredQuestionIndex(null)}
+                        onClick={() => setHoveredQuestionIndex(index)}
                       >
                         <span className={`text-xs text-slate-600 dark:text-slate-300 sm:text-right ${isNegativeSatisfactionQuestion ? 'col-span-2 sm:col-span-1' : ''}`}>{option}</span>
                         <div className={`h-5 overflow-hidden rounded bg-slate-100 dark:bg-slate-800 ${isNegativeSatisfactionQuestion ? 'col-span-2 sm:col-span-1' : ''}`}>
@@ -1367,6 +1393,19 @@ export function SurveyMonitoringView({
                           <span className="col-span-2 text-[10px] font-semibold text-red-700 dark:text-red-400 sm:col-span-1 sm:col-start-2">
                             सबैभन्दा बढी चयन
                           </span>
+                        )}
+                        {activeQuestionIndex === index && (
+                          <DashboardChartTooltip
+                            data={{
+                              label: option,
+                              count,
+                              denominator: questionDenominator,
+                              description: selectedQuestionAnalysis.multiple
+                                ? 'बहु-उत्तर प्रश्न: वैध उत्तरदाता आधार'
+                                : 'वैध उत्तरदाता आधार',
+                            }}
+                            className="absolute right-0 top-0 -translate-y-full whitespace-nowrap"
+                          />
                         )}
                       </div>
                     );

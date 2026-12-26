@@ -1,4 +1,7 @@
 import json
+import shutil
+import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -18,10 +21,18 @@ def write_atomic(path: Path, content: str) -> None:
     temporary.replace(path)
 
 
-def main() -> None:
+def backup(path: Path) -> None:
+    if not path.exists():
+        return
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    backup_path = path.with_suffix(path.suffix + f".backup-{stamp}")
+    backup_path.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+def main() -> int:
     if not VERIFICATIONS_PATH.exists():
         print("No legal text verification records found.")
-        return
+        return 0
 
     records = [
         json.loads(line)
@@ -35,14 +46,63 @@ def main() -> None:
         and record.get("sourceMatch") is True
         and record.get("appliedToKnowledgeBase") is False
     ]
+    approved = [record for record in records if record.get("status") == "verified"]
+    pending = [record for record in records if record.get("status") == "verification_pending"]
+    source_match_skipped = [
+        record
+        for record in approved
+        if record.get("sourceMatch") is not True
+        and record.get("appliedToKnowledgeBase") is False
+    ]
+    duplicate_ids = {
+        chunk_id
+        for chunk_id in {record.get("chunkId") for record in verified}
+        if sum(record.get("chunkId") == chunk_id for record in verified) > 1
+    }
+    print(
+        "Verification diagnostic: "
+        f"total={len(records)}, approved={len(approved)}, pending={len(pending)}, "
+        f"pending_corrections={len(verified)}, "
+        f"source_match_skipped={len(source_match_skipped)}, "
+        f"duplicate_chunk_ids={len(duplicate_ids)}"
+    )
+    if duplicate_ids:
+        print("DUPLICATE: " + ", ".join(sorted(duplicate_ids)))
+    for record in source_match_skipped:
+        print(
+            "SKIPPED: sourceMatch is not true for "
+            f"{record.get('chunkId') or 'missing chunkId'}."
+        )
     if not verified:
         print("No pending verified text corrections.")
-        return
+        return 0
 
-    by_chunk = {record["chunkId"]: record for record in verified}
+    by_chunk: dict[str, list[dict]] = {}
+    for record in verified:
+        chunk_id = str(record.get("chunkId") or "").strip()
+        if not chunk_id:
+            print("SKIPPED: Verification record has no chunkId.")
+            continue
+        by_chunk.setdefault(chunk_id, []).append(record)
+
+    corrections: dict[str, dict] = {}
+    for chunk_id, candidates in by_chunk.items():
+        texts = {
+            str(candidate.get("correctedText") or "").strip()
+            for candidate in candidates
+        }
+        if len(texts) != 1:
+            print(f"FAILED: Duplicate verification conflict for {chunk_id}.")
+            continue
+        corrections[chunk_id] = candidates[0]
+
+    by_chunk = corrections
     chunk_lines = CHUNKS_PATH.read_text(encoding="utf-8").splitlines() if CHUNKS_PATH.exists() else []
     applied_chunks = 0
     matched_chunk_ids = set()
+    matched_primary_ids = set()
+    matched_pdf_ids = set()
+    matched_structured_ids = set()
     for index, line in enumerate(chunk_lines):
         record = json.loads(line)
         approval = by_chunk.get(record.get("chunk_id"))
@@ -60,6 +120,7 @@ def main() -> None:
         chunk_lines[index] = json.dumps(record, ensure_ascii=False)
         applied_chunks += 1
         matched_chunk_ids.add(approval["chunkId"])
+        matched_primary_ids.add(approval["chunkId"])
 
     pdf_chunk_lines = (
         PROJECT_PDF_CHUNKS_PATH.read_text(encoding="utf-8").splitlines()
@@ -86,6 +147,7 @@ def main() -> None:
         pdf_chunk_lines[index] = json.dumps(record, ensure_ascii=False)
         applied_pdf_chunks += 1
         matched_chunk_ids.add(approval["chunkId"])
+        matched_pdf_ids.add(approval["chunkId"])
 
     structured = json.loads(STRUCTURED_PATH.read_text(encoding="utf-8")) if STRUCTURED_PATH.exists() else []
     applied_sections = 0
@@ -105,10 +167,16 @@ def main() -> None:
                 section["verified_at"] = approval["createdAt"]
                 applied_sections += 1
                 matched_chunk_ids.add(approval["chunkId"])
+                matched_structured_ids.add(approval["chunkId"])
 
     unmatched = set(by_chunk) - matched_chunk_ids
+    for chunk_id in sorted(unmatched):
+        print(f"SKIPPED: Verification ID does not match any knowledge-base chunk: {chunk_id}")
     if unmatched:
-        raise RuntimeError(f"Verification chunks not found in the knowledge base: {sorted(unmatched)}")
+        print(f"Unmatched verification records: {len(unmatched)}")
+
+    for path in (CHUNKS_PATH, PROJECT_PDF_CHUNKS_PATH, STRUCTURED_PATH):
+        backup(path)
 
     if applied_chunks:
         write_atomic(CHUNKS_PATH, "\n".join(chunk_lines) + "\n")
@@ -144,6 +212,20 @@ def main() -> None:
             json.dumps(pdf_report, ensure_ascii=False, indent=2) + "\n",
         )
 
+    if applied_chunks or applied_pdf_chunks or applied_sections:
+        try:
+            npx = shutil.which("npx") or shutil.which("npx.cmd")
+            if not npx:
+                raise OSError("npx executable not found")
+            subprocess.run(
+                [npx, "tsx", "scripts/rebuildLegalIndex.ts"],
+                cwd=ROOT,
+                check=True,
+            )
+        except (OSError, subprocess.CalledProcessError) as error:
+            print(f"FAILED: legal_index.json rebuild failed: {error}")
+            return 1
+
     now = datetime.now(timezone.utc).isoformat()
     for record in verified:
         record["appliedToKnowledgeBase"] = True
@@ -158,7 +240,17 @@ def main() -> None:
         f"{applied_pdf_chunks} supplemental PDF chunk corrections and "
         f"{applied_sections} structured sections."
     )
+    print(
+        f"Summary: primary_found={len(matched_primary_ids)}, "
+        f"primary_applied={applied_chunks}, "
+        f"supplemental_found={len(matched_pdf_ids)}, "
+        f"supplemental_applied={applied_pdf_chunks}, "
+        f"structured_found={len(matched_structured_ids)}, "
+        f"structured_applied={applied_sections}, "
+        f"unmatched={len(unmatched)}"
+    )
+    return 0 if not unmatched else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

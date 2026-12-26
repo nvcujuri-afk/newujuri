@@ -8,6 +8,7 @@ import {
   getDonutInnerRadius,
   nextDashboardChartType,
 } from '../src/components/ui/CyclingDashboardChart';
+import { calculateChartPercentage } from '../src/components/ui/DashboardChartTooltip';
 
 test('cycles chart types in the required order and wraps to pie', () => {
   assert.deepEqual(DASHBOARD_CHART_TYPES, ['pie', 'donut', 'bar', 'line']);
@@ -47,4 +48,12 @@ test('renders actual pie, donut, bar, and line charts from the same data', () =>
   for (const type of DASHBOARD_CHART_TYPES) {
     assert.match(renderChart(type), /पहिलो/);
   }
+});
+
+test('calculates chart percentages without NaN for zero or missing denominators', () => {
+  assert.equal(calculateChartPercentage(25, 100), 25);
+  assert.equal(calculateChartPercentage(0, 100), 0);
+  assert.equal(calculateChartPercentage(0, 0), null);
+  assert.equal(calculateChartPercentage(10, null), null);
+  assert.equal(calculateChartPercentage(10, Number.POSITIVE_INFINITY), null);
 });

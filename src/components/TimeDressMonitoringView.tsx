@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   BarChart3,
@@ -378,14 +378,48 @@ export function TimeDressMonitoringView({
   const [importProgress, setImportProgress] = useState('');
   const [importFileName, setImportFileName] = useState('');
   const [importError, setImportError] = useState('');
+  const [importSuccessNotice, setImportSuccessNotice] = useState<{
+    id: number;
+    message: string;
+  } | null>(null);
+  const [importSuccessFading, setImportSuccessFading] = useState(false);
   const [importGroups, setImportGroups] = useState<EmployeeMonitoringImportGroup[]>([]);
   const [importIssues, setImportIssues] = useState<EmployeeMonitoringImportIssue[]>([]);
   const importFileInput = useRef<HTMLInputElement>(null);
+  const importSuccessId = useRef(0);
+  const importSuccessTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const importSuccessFadeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mapReportRef = useRef<HTMLElement | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<EmployeeMonitoringRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [formError, setFormError] = useState('');
   const pageSize = 10;
+
+  useEffect(() => {
+    if (!importSuccessNotice) return;
+    setImportSuccessFading(false);
+    if (importSuccessTimer.current) clearTimeout(importSuccessTimer.current);
+    if (importSuccessFadeTimer.current) clearTimeout(importSuccessFadeTimer.current);
+    importSuccessTimer.current = setTimeout(() => {
+      setImportSuccessFading(true);
+      importSuccessFadeTimer.current = setTimeout(() => {
+        setImportSuccessNotice(null);
+      }, 300);
+    }, 4000);
+    return () => {
+      if (importSuccessTimer.current) clearTimeout(importSuccessTimer.current);
+      if (importSuccessFadeTimer.current) clearTimeout(importSuccessFadeTimer.current);
+    };
+  }, [importSuccessNotice]);
+
+  const dismissImportSuccess = () => {
+    if (importSuccessTimer.current) clearTimeout(importSuccessTimer.current);
+    if (importSuccessFadeTimer.current) clearTimeout(importSuccessFadeTimer.current);
+    setImportSuccessFading(true);
+    importSuccessFadeTimer.current = setTimeout(() => {
+      setImportSuccessNotice(null);
+    }, 300);
+  };
 
   const filteredRecords = useMemo(() => {
     const officeQuery = officeFilter.trim().toLocaleLowerCase();
@@ -567,6 +601,8 @@ export function TimeDressMonitoringView({
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    setImportSuccessNotice(null);
+    setImportSuccessFading(false);
     setImportFileName(file.name);
     setImportError('');
     setImportGroups([]);
@@ -644,7 +680,16 @@ export function TimeDressMonitoringView({
     const failureDetails = [...globalIssues, ...failures].length
       ? `\n${[...globalIssues, ...failures].join('\n')}`
       : '';
-    setActionNotice(`${summary}${failureDetails}`);
+    if (failed === 0 && failureDetails.length === 0) {
+      setActionNotice('');
+      importSuccessId.current += 1;
+      setImportSuccessNotice({
+        id: importSuccessId.current,
+        message: summary,
+      });
+    } else {
+      setActionNotice(`${summary}${failureDetails}`);
+    }
     setImporting(false);
     setImportProgress('');
     setImportOpen(false);
@@ -894,6 +939,23 @@ export function TimeDressMonitoringView({
         </p>
       )}
 
+      {importSuccessNotice && (
+        <div
+          role="status"
+          className={`flex items-center justify-between gap-3 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 transition-opacity duration-300 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200 ${importSuccessFading ? 'opacity-0' : 'opacity-100'}`}
+        >
+          <span>{importSuccessNotice.message}</span>
+          <button
+            type="button"
+            onClick={dismissImportSuccess}
+            aria-label="सफलता सन्देश बन्द गर्नुहोस्"
+            className="rounded p-1 hover:bg-emerald-100 dark:hover:bg-emerald-900"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {filterOpen && (
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
@@ -1044,6 +1106,8 @@ export function TimeDressMonitoringView({
               centerValue={latinToDevanagari(totalViolations)}
               centerLabel="जम्मा"
               formatValue={latinToDevanagari}
+              tooltipDenominators={workingStaff}
+              tooltipDescription="अनुगमन गरिएका कर्मचारी"
               onCategoryClick={(index) => {
                 const option = VIOLATION_OPTIONS[index];
                 if (option) {
@@ -1085,6 +1149,8 @@ export function TimeDressMonitoringView({
             }]}
             type={provinceChartType}
             formatValue={latinToDevanagari}
+            tooltipDenominators={provinceStats.map((item) => item.monitoredEmployees)}
+            tooltipDescription="प्रदेशगत अनुगमन गरिएका कर्मचारी"
             onCategoryClick={(index) => {
               const item = provinceStats[index];
               if (item) {

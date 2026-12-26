@@ -465,8 +465,10 @@ export function getFiscalYearFromBSDate(raw: string | null | undefined): string 
 
 export function matchesFiscalYear(
   raw: string | null | undefined,
-  fiscalYear: FiscalYearFilter
+  fiscalYear: FiscalYearFilter,
+  includeInvalidForAll = false
 ): boolean {
+  if (fiscalYear === 'all' && includeInvalidForAll) return true;
   const date = parseValidBsDate(raw);
   if (!date) return false;
   if (fiscalYear === 'all') return true;
@@ -479,9 +481,12 @@ export function matchesFiscalYear(
 export function filterRecordsByFiscalYear<T>(
   records: readonly T[],
   fiscalYear: FiscalYearFilter,
-  dateField: (record: T) => string | null | undefined
+  dateField: (record: T) => string | null | undefined,
+  includeInvalidForAll = false
 ): T[] {
-  return records.filter((record) => matchesFiscalYear(dateField(record), fiscalYear));
+  return records.filter((record) =>
+    matchesFiscalYear(dateField(record), fiscalYear, includeInvalidForAll)
+  );
 }
 
 export function getFiscalYearReconciliation<T>(

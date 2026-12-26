@@ -145,7 +145,7 @@ export function TechnicalProjectsView({
           >
             <option value="all">सबै अवस्था</option>
             <option value="pending">काम बाँकी</option>
-            <option value="progress">चालु</option>
+            <option value="process">चालु</option>
             <option value="resolved">फर्छ्यौट</option>
           </select>
         </div>
@@ -295,7 +295,7 @@ export function TechnicalProjectsView({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
               >
                 <option value="pending">काम बाँकी</option>
-                <option value="progress">चालु</option>
+                <option value="process">चालु</option>
                 <option value="resolved">फर्छ्यौट</option>
               </select>
             </div>

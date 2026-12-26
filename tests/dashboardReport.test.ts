@@ -53,6 +53,32 @@ test('survey report preserves every analyzer and counts filtered answer data', (
   );
 });
 
+test('survey multiple-response analysis uses valid respondents as denominator', () => {
+  const records = [
+    {
+      ...createEmptySurvey('multiple-1'),
+      helper_type: 'लेखापढी व्यवसायी | कानुन व्यवसायी',
+    },
+    {
+      ...createEmptySurvey('multiple-2'),
+      helper_type: 'लेखापढी व्यवसायी',
+    },
+    {
+      ...createEmptySurvey('multiple-3'),
+      helper_type: '',
+    },
+  ];
+  const report = prepareSurveyDashboardReport(records);
+  const analysis = report.questionAnalyses.find((item) => item.key === 'helper_type');
+
+  assert.ok(analysis);
+  assert.equal(analysis.multiple, true);
+  assert.equal(analysis.respondentCount, 2);
+  assert.equal(analysis.total, 3);
+  assert.equal(analysis.options.find((item) => item.label === 'लेखापढी व्यवसायी')?.count, 2);
+  assert.equal(analysis.options.find((item) => item.label === 'कानुन व्यवसायी')?.count, 1);
+});
+
 test('citizen charter report includes all questions, facilities, and empty options', () => {
   const record = {
     ...createEmptyCitizenCharter(),

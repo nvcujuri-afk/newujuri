@@ -1,5 +1,6 @@
 import type {
   CitizenCharterMonitoringRecord,
+  Complaint,
   EmployeeMonitoringRecord,
   FollowUpActionItem,
   FollowUpHistoryEntry,
@@ -7,7 +8,11 @@ import type {
   FollowUpStatus,
   Project,
 } from '../types/nvc';
-import { getCurrentNepaliDate, normalizeDateToBSISO } from './nepaliCalendar';
+import {
+  convertBStoADDate,
+  getCurrentNepaliDate,
+  normalizeDateToBSISO,
+} from './nepaliCalendar';
 
 export const FOLLOWUP_STORAGE_KEY = 'nvc_followup_tracking_v1';
 
@@ -294,4 +299,93 @@ export function savePersistedFollowUpState(state: PersistedFollowUpState): void 
   } catch {
     // ignore storage quota errors
   }
+}
+
+export interface StaleComplaintItem {
+  complaint: Complaint;
+  lastActivityDate: string;
+  daysSinceUpdate: number;
+}
+
+export function findStaleComplaints(
+  complaints: Complaint[],
+  referenceBsDate: string = getCurrentNepaliDate(),
+  staleThresholdDays = 45
+): StaleComplaintItem[] {
+  const results: StaleComplaintItem[] = [];
+  const refIso = normalizeDateToBSISO(referenceBsDate);
+  const refAd = refIso ? convertBStoADDate(refIso) : null;
+  if (!refAd) return results;
+
+  complaints.forEach((complaint) => {
+    if (complaint.status === 'resolved') return;
+    const lastActivity = normalizeDateToBSISO(
+      complaint.updatedAt ||
+        complaint.correspondenceDate ||
+        complaint.assignedDate ||
+        complaint.assignedAt ||
+        complaint.date ||
+        complaint.dateNepali
+    );
+    if (!lastActivity) return;
+    const lastAd = convertBStoADDate(lastActivity);
+    if (!lastAd) return;
+    const days = Math.floor((refAd.getTime() - lastAd.getTime()) / 86400000);
+    if (days >= staleThresholdDays) {
+      results.push({
+        complaint,
+        lastActivityDate: lastActivity,
+        daysSinceUpdate: days,
+      });
+    }
+  });
+  return results.sort((a, b) => b.daysSinceUpdate - a.daysSinceUpdate);
+}
+
+export interface WorkflowTimelineStep {
+  label: string;
+  date: string;
+  actor?: string;
+  detail?: string;
+}
+
+export function buildComplaintWorkflowTimeline(complaint: Complaint): WorkflowTimelineStep[] {
+  const steps: WorkflowTimelineStep[] = [];
+  const regDate = normalizeDateToBSISO(complaint.date || complaint.dateNepali || complaint.entryDate);
+  if (regDate) {
+    steps.push({
+      label: 'उजुरी दर्ता',
+      date: regDate,
+      actor: complaint.createdBy || complaint.complainant,
+      detail: complaint.source ? `माध्यम: ${complaint.source}` : undefined,
+    });
+  }
+  const assignedDate = normalizeDateToBSISO(complaint.assignedDate || complaint.assignedAt);
+  if (assignedDate || complaint.assignedShakha || complaint.assignedTo) {
+    steps.push({
+      label: 'शाखा / अधिकारी तोकिएको',
+      date: assignedDate || regDate || '-',
+      actor: complaint.assignedBy || complaint.assignedTo,
+      detail: [complaint.assignedShakha || complaint.shakha, complaint.assignedTo]
+        .filter(Boolean)
+        .join(' · '),
+    });
+  }
+  const corrDate = normalizeDateToBSISO(complaint.correspondenceDate);
+  if (corrDate) {
+    steps.push({
+      label: 'पत्राचार / निर्देशन',
+      date: corrDate,
+      detail: complaint.instructions || complaint.committeeDecision || undefined,
+    });
+  }
+  const decDate = normalizeDateToBSISO(complaint.decisionDate || complaint.disposedAt);
+  if (decDate || complaint.status === 'resolved') {
+    steps.push({
+      label: complaint.status === 'resolved' ? 'अन्तिम निर्णय / फर्छ्यौट' : 'निर्णय प्रक्रिया',
+      date: decDate || '-',
+      detail: complaint.finalDecision || complaint.decision || undefined,
+    });
+  }
+  return steps;
 }

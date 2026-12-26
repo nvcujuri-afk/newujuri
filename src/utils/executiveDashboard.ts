@@ -15,10 +15,12 @@ import {
   prepareEmployeeMonitoringDashboardReport,
   prepareSurveyDashboardReport,
 } from './dashboardReportData';
+import { normalizeStatusCode } from '../services/complaintSheetMapper';
 import {
   DAYS_IN_BS_MONTH,
   FISCAL_MONTH_ORDER,
   NEPALI_MONTHS,
+  convertBStoADDate,
   getCurrentNepaliDate,
   getFiscalYearDateRange,
   latinToDevanagari,
@@ -307,7 +309,7 @@ export function computeFiscalComparison(
   const summarize = (items: Complaint[]) => {
     const total = items.length;
     const resolved = items.filter((c) => c.status === 'resolved').length;
-    const progress = items.filter((c) => c.status === 'progress').length;
+    const progress = items.filter((c) => c.status === 'process').length;
     const pending = items.filter((c) => c.status === 'pending').length;
     const rate = total > 0 ? Math.round((resolved / total) * 100) : 0;
     return { total, resolved, progress, pending, rate };
@@ -465,5 +467,97 @@ export function computeMonitoringOverview(
     uniqueMonitoredOffices: officeMap.size,
     topMonitoredOffices,
     empMonthlyTrend,
+  };
+}
+
+export interface MahashakhaPerformanceRow {
+  mahashakha: string;
+  total: number;
+  resolved: number;
+  active: number;
+  overdue180: number;
+  resolutionRate: number;
+}
+
+export function computeMahashakhaPerformance(
+  complaints: Complaint[],
+  referenceBsDate: string = getCurrentNepaliDate()
+): MahashakhaPerformanceRow[] {
+  const map = new Map<
+    string,
+    { total: number; resolved: number; active: number; overdue180: number }
+  >();
+
+  complaints.forEach((c) => {
+    const key = (c.mahashakha || 'अन्य / नखुलेको').trim();
+    const row = map.get(key) || { total: 0, resolved: 0, active: 0, overdue180: 0 };
+    row.total += 1;
+    const status = normalizeStatusCode(String(c.status));
+    if (status === 'resolved') {
+      row.resolved += 1;
+    } else {
+      row.active += 1;
+      const regIso = normalizeDateToBSISO(c.date || c.dateNepali || '');
+      const refIso = normalizeDateToBSISO(referenceBsDate);
+      const regAd = regIso ? convertBStoADDate(regIso) : null;
+      const refAd = refIso ? convertBStoADDate(refIso) : null;
+      if (regAd && refAd) {
+        const age = Math.floor((refAd.getTime() - regAd.getTime()) / 86400000);
+        if (age > 180) {
+          row.overdue180 += 1;
+        }
+      }
+    }
+    map.set(key, row);
+  });
+
+  return Array.from(map.entries())
+    .map(([mahashakha, row]) => ({
+      mahashakha,
+      ...row,
+      resolutionRate: row.total > 0 ? Math.round((row.resolved / row.total) * 100) : 0,
+    }))
+    .sort((a, b) => b.total - a.total || a.mahashakha.localeCompare(b.mahashakha));
+}
+
+export interface DistrictCoverageSummary {
+  totalDistricts: number;
+  coveredDistricts: number;
+  monitoringCoveredDistricts: number;
+  coveragePercent: number;
+  monitoringCoveragePercent: number;
+}
+
+export function computeDistrictCoverage(
+  complaints: Complaint[],
+  charters: CitizenCharterMonitoringRecord[],
+  empMonitoring: EmployeeMonitoringRecord[],
+  surveys: SurveyRecord[]
+): DistrictCoverageSummary {
+  const allCovered = new Set<string>();
+  const monitoringCovered = new Set<string>();
+
+  const addDist = (raw: string | undefined, isMonitoring: boolean) => {
+    const norm = normalizeDistrictName(raw || '');
+    if (!norm) return;
+    allCovered.add(norm);
+    if (isMonitoring) monitoringCovered.add(norm);
+  };
+
+  complaints.forEach((c) => addDist(c.district, false));
+  charters.forEach((c) => addDist(c.m_jilla, true));
+  empMonitoring.forEach((e) => addDist(e.district, true));
+  surveys.forEach((s) => addDist(s.jilla, true));
+
+  const totalDistricts = 77;
+  const coveredDistricts = Math.min(totalDistricts, allCovered.size);
+  const monitoringCoveredDistricts = Math.min(totalDistricts, monitoringCovered.size);
+
+  return {
+    totalDistricts,
+    coveredDistricts,
+    monitoringCoveredDistricts,
+    coveragePercent: Math.round((coveredDistricts / totalDistricts) * 100),
+    monitoringCoveragePercent: Math.round((monitoringCoveredDistricts / totalDistricts) * 100),
   };
 }

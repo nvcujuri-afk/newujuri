@@ -9,3 +9,7 @@ coverage/
 
 # Local Netlify folder
 .netlify
+
+# Generated local vector index; model-specific and too large for normal Git pushes.
+nepal_laws_local_ai/legal_vector_index.json
+nepal_laws_local_ai/.legal_vector_checkpoint.json

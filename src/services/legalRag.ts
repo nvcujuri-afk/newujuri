@@ -9,7 +9,11 @@ const DATA_DIR = LEGAL_DATA_DIR;
 const CHUNKS_PATH = path.join(DATA_DIR, 'laws_chunks.jsonl');
 const PROJECT_PDF_CHUNKS_PATH = path.join(DATA_DIR, 'project_pdf_chunks.jsonl');
 const INDEX_PATH = path.join(DATA_DIR, 'legal_index.json');
+const VECTOR_INDEX_PATH = path.join(DATA_DIR, 'legal_vector_index.json');
+const INDEX_MANIFEST_PATH = path.join(DATA_DIR, 'legal_index_manifest.json');
 const EXPECTED_INDEX_VERSION = '2.0.0';
+const OLLAMA_URL = (process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+const EMBEDDING_MODEL = process.env.LOCAL_EMBEDDING_MODEL || 'nomic-embed-text';
 
 export interface EnrichedLegalChunk {
   chunk_id: string;
@@ -321,6 +325,11 @@ class LocalLegalRagStore {
     return this.chunkById.get(id);
   }
 
+  getChunks(): EnrichedLegalChunk[] {
+    this.ensureLoaded();
+    return this.chunks;
+  }
+
   findExactSection(actNameSubstr: string, sectionNum: string): EnrichedLegalChunk[] {
     this.ensureLoaded();
     const normSec = normalizeDigits(sectionNum);
@@ -367,12 +376,26 @@ class LocalLegalRagStore {
   findNamedActs(query: string): string[] {
     this.ensureLoaded();
     const normalizedQuery = normalizeDigits(query).toLowerCase();
+    const asksNvcRules =
+      /(सतर्कता\s*केन्द्र|रा\.?स\.?के\.?|nvc)/i.test(normalizedQuery) &&
+      /नियमावली|कार्य\s*सञ्चालन/.test(normalizedQuery);
+    const asksNvcDirective =
+      /(सतर्कता\s*केन्द्र|रा\.?स\.?के\.?|nvc)/i.test(normalizedQuery) &&
+      /निर्देशिका|कार्य\s*व्यवस्थापन/.test(normalizedQuery);
     return [...this.actNames].filter((actName) => {
       const normalizedActName = normalizeDigits(actName).toLowerCase();
       const actNameWithoutYear = normalizedActName.replace(/,?\s*\d{4}.*$/, '').trim();
+      const isNvcRules = /रा\.?स\.?के\.?\s*\(कार्य संचालन\)\s*नियमावली/.test(
+        normalizedActName
+      );
+      const isNvcDirective = /रा\.?स\.?के\.?\s*\(कार्य व्यवस्थापन\)\s*निर्देशिका/.test(
+        normalizedActName
+      );
       return (
         normalizedQuery.includes(normalizedActName) ||
-        (actNameWithoutYear.length >= 10 && normalizedQuery.includes(actNameWithoutYear))
+        (actNameWithoutYear.length >= 10 && normalizedQuery.includes(actNameWithoutYear)) ||
+        (asksNvcRules && isNvcRules) ||
+        (asksNvcDirective && isNvcDirective)
       );
     });
   }
@@ -941,11 +964,12 @@ export function retrieveAndVerifyLaws(
 
 function toQuestionLaw(chunk: EnrichedLegalChunk, score: number): SuggestedLaw {
   const text = chunk.legal_text.replace(/\s+/g, ' ').trim();
+  const inferredSection = inferSupplementalSection(chunk);
   return {
     name: chunk.act_name,
     actYear: chunk.act_year || undefined,
-    section: chunk.section_number
-      ? `${chunk.document_type === 'नियमावली' ? 'नियम' : 'दफा'} ${chunk.section_number}`
+    section: (chunk.section_number || inferredSection)
+      ? `${chunk.document_type === 'नियमावली' ? 'नियम' : 'दफा'} ${chunk.section_number || inferredSection}`
       : undefined,
     subsection: chunk.subsection_number ? `उपदफा ${chunk.subsection_number}` : undefined,
     description: text.length > 3000 ? `${text.slice(0, 2997)}...` : text,
@@ -959,6 +983,17 @@ function toQuestionLaw(chunk: EnrichedLegalChunk, score: number): SuggestedLaw {
     sourcePage: chunk.source_page ?? undefined,
     sourceRepository: 'legal-knowledge',
   };
+}
+
+function inferSupplementalSection(chunk: EnrichedLegalChunk): string {
+  if (!chunk.document_id?.startsWith('pdf-')) return '';
+  const match = chunk.legal_text.match(
+    /(?:^|\n)\s*(?:[०-९0-9]+\s*[.)]|(?:दफा|नियम|धारा)\s*[०-९0-9]+)/
+  );
+  if (!match) return '';
+  return (
+    match[0].match(/[०-९0-9]+/)?.[0] || ''
+  );
 }
 
 function containsSectionReference(chunk: EnrichedLegalChunk, sectionNumber: string): boolean {
@@ -1025,6 +1060,102 @@ export function retrieveLegalSourcesForQuestion(query: string): SuggestedLaw[] {
   const understanding = understandComplaint(input);
   if (understanding.legalConcepts.length === 0) return [];
   return retrieveAndVerifyLaws(input, understanding, assessOffenceAndRisk(input, understanding));
+}
+
+function cosineSimilarity(left: number[], right: number[]): number {
+  if (!left.length || left.length !== right.length) return -1;
+  let dot = 0;
+  let leftNorm = 0;
+  let rightNorm = 0;
+  for (let i = 0; i < left.length; i++) {
+    dot += left[i] * right[i];
+    leftNorm += left[i] * left[i];
+    rightNorm += right[i] * right[i];
+  }
+  if (!leftNorm || !rightNorm) return -1;
+  return dot / (Math.sqrt(leftNorm) * Math.sqrt(rightNorm));
+}
+
+async function embedQuery(text: string): Promise<number[] | null> {
+  try {
+    const response = await fetch(`${OLLAMA_URL}/api/embed`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: EMBEDDING_MODEL, input: text }),
+    });
+    if (!response.ok) return null;
+    const payload = await response.json() as { embeddings?: number[][] };
+    return Array.isArray(payload.embeddings?.[0]) ? payload.embeddings[0] : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function retrieveHybridLegalSourcesForQuestion(query: string): Promise<SuggestedLaw[]> {
+  const bm25Sources = retrieveLegalSourcesForQuestion(query);
+  if (!fs.existsSync(VECTOR_INDEX_PATH)) return bm25Sources;
+
+  const vectorIndex = JSON.parse(fs.readFileSync(VECTOR_INDEX_PATH, 'utf8')) as {
+    embedding_model?: string;
+    dimension?: number;
+    source_hash?: string;
+    vectors?: Array<{ chunk_id: string; vector: number[] }>;
+  };
+  const manifest = fs.existsSync(INDEX_MANIFEST_PATH)
+    ? JSON.parse(fs.readFileSync(INDEX_MANIFEST_PATH, 'utf8'))
+    : null;
+  if (
+    !manifest ||
+    manifest.source_hash !== vectorIndex.source_hash ||
+    manifest.source_hash !== manifest.bm25_index_source_hash
+  ) {
+    return bm25Sources;
+  }
+  if (
+    vectorIndex.embedding_model !== EMBEDDING_MODEL ||
+    !Array.isArray(vectorIndex.vectors) ||
+    vectorIndex.dimension !== vectorIndex.vectors[0]?.vector.length
+  ) {
+    return bm25Sources;
+  }
+
+  const queryVector = await embedQuery(query);
+  if (!queryVector || queryVector.length !== vectorIndex.dimension) return bm25Sources;
+
+  const vectorHits = [...vectorIndex.vectors]
+    .map((entry) => ({
+      chunkId: entry.chunk_id,
+      score: cosineSimilarity(queryVector, entry.vector),
+    }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 20);
+  const ranks = new Map<string, number>();
+  bm25Sources.forEach((source, index) => {
+    if (source.chunkId) ranks.set(source.chunkId, index + 1);
+  });
+  const fused = new Map<string, number>();
+  bm25Sources.forEach((source, index) => {
+    if (source.chunkId) fused.set(source.chunkId, 1 / (60 + index + 1));
+  });
+  const chunkById = new Map(
+    ragStore.getChunks().map((chunk) => [chunk.chunk_id, chunk])
+  );
+  const allowedActNames = new Set(bm25Sources.map((source) => source.name));
+  vectorHits.forEach((hit, index) => {
+    const chunk = chunkById.get(hit.chunkId);
+    if (!chunk || !allowedActNames.has(chunk.act_name) || hit.score < 0.25) return;
+    fused.set(hit.chunkId, (fused.get(hit.chunkId) || 0) + 1 / (60 + index + 1));
+  });
+  return [...fused.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([chunkId]) => {
+      const bm25 = bm25Sources.find((source) => source.chunkId === chunkId);
+      if (bm25) return bm25;
+      const chunk = chunkById.get(chunkId);
+      return chunk ? toQuestionLaw(chunk, fused.get(chunkId) || 0) : null;
+    })
+    .filter((source): source is SuggestedLaw => Boolean(source));
 }
 
 export function analyzeComplaintWithLocalRag(input: ComplaintAnalysisInput): AiAnalysisResult {

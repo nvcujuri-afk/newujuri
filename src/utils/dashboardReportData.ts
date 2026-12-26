@@ -24,7 +24,11 @@ import {
   readCitizenCharterNotes,
   type CitizenCharterNotes,
 } from '../data/citizenCharter';
-import { getMonitoringViolationCount, calculateEmployeeMonitoringCompliance } from './employeeMonitoringAnalytics';
+import {
+  calculateEmployeeMonitoringCompliance,
+  calculateEmployeeMonitoringIndicatorRates,
+  getMonitoringViolationCount,
+} from './employeeMonitoringAnalytics';
 import {
   DISTRICTS_BY_PROVINCE,
   getCanonicalProvinceName,
@@ -535,16 +539,25 @@ export function deduplicateCitizenCharterRecords(records: readonly CitizenCharte
   const recordsWithoutStableId: CitizenCharterMonitoringRecord[] = [];
   records.forEach((record) => {
     const timestamp = record.timestamp.normalize('NFC').trim();
-    if (!timestamp || timestamp.startsWith('legacy:')) {
+    const hasStableId = Boolean(timestamp && !timestamp.startsWith('legacy:'));
+    if (!hasStableId) {
       recordsWithoutStableId.push(record);
-      return;
     }
-    const group = groups.get(timestamp) || [];
+    const identityKey = hasStableId
+      ? `id:${timestamp}`
+      : [
+          'composite',
+          record.m_date.normalize('NFC').trim(),
+          record.m_office.normalize('NFC').trim(),
+          record.m_jilla.normalize('NFC').trim(),
+          record.m_sthaaniya.normalize('NFC').trim(),
+        ].join('|');
+    const group = groups.get(identityKey) || [];
     group.push(record);
-    groups.set(timestamp, group);
+    groups.set(identityKey, group);
   });
 
-  const uniqueRecords = [...recordsWithoutStableId];
+  const uniqueRecords: CitizenCharterMonitoringRecord[] = [];
   let duplicateRecords = 0;
   let conflictingDuplicateRecords = 0;
   groups.forEach((group) => {
@@ -560,6 +573,7 @@ export function deduplicateCitizenCharterRecords(records: readonly CitizenCharte
       uniqueRecords.push(first);
       duplicateRecords += group.length - 1;
     } else {
+      uniqueRecords.push(...group);
       conflictingDuplicateRecords += group.length;
     }
   });
@@ -764,6 +778,9 @@ export function prepareEmployeeMonitoringDashboardReport(
     count: records
       .filter((record) => getCanonicalProvinceName(record.province, record.district) === province)
       .reduce((sum, record) => sum + getEmployeeMonitoringRecordViolationCount(record), 0),
+    monitoredEmployees: records
+      .filter((record) => getCanonicalProvinceName(record.province, record.district) === province)
+      .reduce((sum, record) => sum + numericValue(record.workingStaff), 0),
   }));
   const recordsByDistrict = new Map<string, EmployeeMonitoringRecord[]>();
   records.forEach((record) => {
@@ -776,11 +793,11 @@ export function prepareEmployeeMonitoringDashboardReport(
   const districtStats = Object.fromEntries(
     Array.from(recordsByDistrict, ([district, districtRecords]) => {
       const compliance = calculateEmployeeMonitoringCompliance(districtRecords);
+      const indicatorRates = calculateEmployeeMonitoringIndicatorRates(districtRecords);
       return [
         district,
         {
           inspectionCount: districtRecords.length,
-          timeCount: districtRecords.reduce((sum, record) => sum + getMonitoringViolationCount(record, 'time'), 0),
           previousAbsenceCount: districtRecords.reduce(
             (sum, record) => sum + getMonitoringViolationCount(record, 'previous_absence'),
             0
@@ -789,14 +806,11 @@ export function prepareEmployeeMonitoringDashboardReport(
             (sum, record) => sum + getMonitoringViolationCount(record, 'not_found'),
             0
           ),
-          uniformCount: districtRecords.reduce(
-            (sum, record) => sum + getMonitoringViolationCount(record, 'uniform'),
-            0
-          ),
           nonComplianceCount: districtRecords.reduce(
             (sum, record) => sum + getEmployeeMonitoringRecordViolationCount(record),
             0
           ),
+          ...indicatorRates,
           ...compliance,
         },
       ];

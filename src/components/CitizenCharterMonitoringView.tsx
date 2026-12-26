@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -74,6 +74,7 @@ import {
 } from '../utils/nepaliCalendar';
 import { EmptyState, Modal, NepaliDatePicker } from './ui/Primitives';
 import { useNepalDistrictFeatures } from './HotspotMapView';
+import { DashboardChartTooltip } from './ui/DashboardChartTooltip';
 
 type CitizenField = keyof CitizenCharterMonitoringRecord;
 type TableFilter = 'all' | 'clear' | 'present' | 'vacancy';
@@ -217,7 +218,7 @@ export function CitizenCharterMonitoringView({
   const [page, setPage] = useState(1);
   const [questionForChart, setQuestionForChart] = useState<(typeof CITIZEN_CHARTER_QUESTIONS)[number]['key']>('m_q1');
   const [hoveredDonutSlice, setHoveredDonutSlice] = useState<number | null>(null);
-  const [selectedDonutSlice, setSelectedDonutSlice] = useState<number | null>(null);
+  const [hoveredFacilityOption, setHoveredFacilityOption] = useState<number | null>(null);
   const [facilityForChart, setFacilityForChart] = useState<(typeof CITIZEN_CHARTER_FACILITIES)[number]['key']>('f_1');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<CitizenCharterMonitoringRecord | null>(null);
@@ -238,7 +239,19 @@ export function CitizenCharterMonitoringView({
   const mapDragStart = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(null);
   const mapMoved = useRef(false);
   const mapReportRef = useRef<HTMLElement | null>(null);
+  const chartInteractionRef = useRef<HTMLDivElement | null>(null);
   const pageSize = 10;
+
+  useEffect(() => {
+    const clearOutsideTooltip = (event: PointerEvent) => {
+      if (!chartInteractionRef.current?.contains(event.target as Node)) {
+        setHoveredDonutSlice(null);
+        setHoveredFacilityOption(null);
+      }
+    };
+    document.addEventListener('pointerdown', clearOutsideTooltip);
+    return () => document.removeEventListener('pointerdown', clearOutsideTooltip);
+  }, []);
 
   const provinceCode = Object.entries(PROVINCES).find(([, province]) => province === provinceFilter)?.[0];
   const districtOptions = provinceCode ? DISTRICTS_BY_PROVINCE[Number(provinceCode)] || [] : [];
@@ -257,7 +270,8 @@ export function CitizenCharterMonitoringView({
     return filterRecordsByFiscalYear(
       charters,
       fiscalYearFilter,
-      (record) => normalizeDateToBSISO(record.m_date)
+      (record) => normalizeDateToBSISO(record.m_date),
+      true
     ).filter((record) => {
       const date = normalizeDateToBSISO(record.m_date);
       if (fromDate && date < fromDate) return false;
@@ -372,7 +386,9 @@ export function CitizenCharterMonitoringView({
   const chartQuestion = CITIZEN_CHARTER_QUESTIONS.find((item) => item.key === questionForChart) || CITIZEN_CHARTER_QUESTIONS[0];
   const questionCounts = reportData.questionAnalyses
     .find((analysis) => analysis.key === chartQuestion.key)?.options.map((option) => option.count) || [];
-  const questionTotal = questionCounts.reduce((sum, count) => sum + count, 0);
+  const questionAnalysis = reportData.questionAnalyses
+    .find((analysis) => analysis.key === chartQuestion.key);
+  const questionTotal = questionAnalysis?.total ?? 0;
   const questionColors = ['#2448b7', '#0e91a8', '#19a456', '#de7900'];
   let chartDegree = 0;
   const donutSlices = questionCounts.map((count, index) => {
@@ -389,7 +405,7 @@ export function CitizenCharterMonitoringView({
     };
   }).filter((slice) => slice.count > 0);
   const activeDonutSlice = donutSlices.find(
-    (slice) => slice.index === (hoveredDonutSlice ?? selectedDonutSlice)
+    (slice) => slice.index === hoveredDonutSlice
   );
 
   const facility = CITIZEN_CHARTER_FACILITIES.find((item) => item.key === facilityForChart) || CITIZEN_CHARTER_FACILITIES[0];
@@ -399,6 +415,9 @@ export function CitizenCharterMonitoringView({
   const facilityCounts = facilityOptions.map((option) => option.count);
   const maxFacilityCount = Math.max(1, ...facilityCounts);
   const facilityColors = ['#2448b7', '#dc2626', '#de7900'];
+  const activeFacilityOption = facilityOptions[
+    hoveredFacilityOption ?? -1
+  ];
 
   const resetFilters = () => {
     setFromDate('');
@@ -1037,7 +1056,7 @@ export function CitizenCharterMonitoringView({
               )}
           </section>
 
-          <section className="grid gap-4 lg:grid-cols-2">
+          <section ref={chartInteractionRef} className="grid gap-4 lg:grid-cols-2">
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">अनुगमनको विषयगत विश्लेषण</h2>
@@ -1046,7 +1065,6 @@ export function CitizenCharterMonitoringView({
                   onChange={(event) => {
                     setQuestionForChart(event.target.value as typeof questionForChart);
                     setHoveredDonutSlice(null);
-                    setSelectedDonutSlice(null);
                   }}
                   className="monitoring-input w-auto min-w-40"
                   aria-label="विश्लेषणका लागि प्रश्न छान्नुहोस्"
@@ -1066,20 +1084,19 @@ export function CitizenCharterMonitoringView({
                         role="button"
                         tabIndex={0}
                         aria-label={`${slice.label}: ${latinToDevanagari(slice.count)} (${latinToDevanagari(slice.percent.toFixed(1))}%)`}
-                        aria-pressed={selectedDonutSlice === slice.index}
+                        aria-pressed={hoveredDonutSlice === slice.index}
                         className="cursor-pointer outline-none transition-opacity hover:opacity-90 focus-visible:opacity-90"
                         onPointerEnter={() => setHoveredDonutSlice(slice.index)}
                         onPointerLeave={() => setHoveredDonutSlice(null)}
                         onFocus={() => setHoveredDonutSlice(slice.index)}
                         onBlur={() => setHoveredDonutSlice(null)}
-                        onClick={() => setSelectedDonutSlice((current) => current === slice.index ? null : slice.index)}
+                        onClick={() => setHoveredDonutSlice(slice.index)}
                         onKeyDown={(event) => {
                           if (event.key === 'Enter' || event.key === ' ') {
                             event.preventDefault();
-                            setSelectedDonutSlice((current) => current === slice.index ? null : slice.index);
+                            setHoveredDonutSlice(slice.index);
                           } else if (event.key === 'Escape') {
                             setHoveredDonutSlice(null);
-                            setSelectedDonutSlice(null);
                           }
                         }}
                       />
@@ -1088,12 +1105,15 @@ export function CitizenCharterMonitoringView({
                     )}
                   </svg>
                   {activeDonutSlice && (
-                    <div role="status" className="pointer-events-none absolute left-1/2 top-0 z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-lg bg-slate-900 px-3 py-2 text-center text-xs text-white shadow-lg dark:bg-slate-700">
-                      <span className="block font-semibold">{activeDonutSlice.label}</span>
-                      <span className="block tabular-nums">
-                        {latinToDevanagari(activeDonutSlice.count)} · {latinToDevanagari(activeDonutSlice.percent.toFixed(1))}%
-                      </span>
-                    </div>
+                    <DashboardChartTooltip
+                      data={{
+                        label: activeDonutSlice.label,
+                        count: activeDonutSlice.count,
+                        denominator: questionTotal,
+                        description: 'वैध अनुगमन उत्तर',
+                      }}
+                      className="absolute left-1/2 top-0 -translate-x-1/2 -translate-y-full whitespace-nowrap"
+                    />
                   )}
                   <div className="absolute inset-[30px] flex flex-col items-center justify-center rounded-full bg-white text-center dark:bg-slate-900">
                     <strong className="text-xl tabular-nums text-slate-900 dark:text-slate-100">{latinToDevanagari(questionTotal)}</strong>
@@ -1112,7 +1132,10 @@ export function CitizenCharterMonitoringView({
                 <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">कार्यालयको भौतिक तथा सेवाग्राही सुविधा</h2>
                 <select
                   value={facilityForChart}
-                  onChange={(event) => setFacilityForChart(event.target.value as typeof facilityForChart)}
+                  onChange={(event) => {
+                    setFacilityForChart(event.target.value as typeof facilityForChart);
+                    setHoveredFacilityOption(null);
+                  }}
                   className="monitoring-input w-auto min-w-40"
                   aria-label="सुविधा छान्नुहोस्"
                 >
@@ -1122,13 +1145,32 @@ export function CitizenCharterMonitoringView({
               <h3 className="mt-4 text-center text-sm font-semibold text-slate-800 dark:text-slate-200">{facility.label}</h3>
               <div className="mt-2 flex h-36 items-end justify-around gap-4 border-b border-slate-100 px-4 dark:border-slate-800">
                 {facilityOptions.map((option, index) => (
-                  <div key={option.category} className="flex h-full flex-1 flex-col items-center justify-end gap-2">
+                  <div
+                    key={option.category}
+                    className="relative flex h-full flex-1 flex-col items-center justify-end gap-2"
+                    onPointerEnter={() => setHoveredFacilityOption(index)}
+                    onPointerLeave={() => setHoveredFacilityOption(null)}
+                    onClick={() => setHoveredFacilityOption(index)}
+                  >
                     <span className="text-[11px] font-semibold tabular-nums text-slate-700 dark:text-slate-300">{option.count ? latinToDevanagari(option.count) : ''}</span>
                     <span className="w-full max-w-16 rounded-t-md" style={{ height: option.count ? `${Math.max(8, (option.count / maxFacilityCount) * 90)}px` : '2px', backgroundColor: facilityColors[index % facilityColors.length] }} />
                     <span className="h-7 text-center text-[10px] leading-3 text-slate-500">{option.label}</span>
                   </div>
                 ))}
               </div>
+              {activeFacilityOption && (
+                <div className="relative">
+                  <DashboardChartTooltip
+                    data={{
+                      label: activeFacilityOption.label,
+                      count: activeFacilityOption.count,
+                      denominator: selectedFacilityAnalysis?.validRecords ?? null,
+                      description: 'वैध अनुगमन उत्तर',
+                    }}
+                    className="absolute left-1/2 top-0 -translate-x-1/2 -translate-y-full whitespace-nowrap"
+                  />
+                </div>
+              )}
             </div>
           </section>
         </>

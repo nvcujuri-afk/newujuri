@@ -433,7 +433,7 @@ export function getOfficerBucketMetrics(
     if (status !== 'resolved' && matchesStatusFilter) {
       activeIds.push(complaint.id);
     }
-    if (status === 'progress' && matchesStatusFilter) {
+    if (status === 'process' && matchesStatusFilter) {
       progressIds.push(complaint.id);
     }
   });
@@ -561,7 +561,7 @@ export function getOrganizationBucketMetrics(
       }
       if (!selectedByStatus(complaint, statusFilter, statusHistory, date, today)) return;
       if (status !== 'resolved') activeIds.push(complaint.id);
-      if (status === 'progress') progressIds.push(complaint.id);
+      if (status === 'process') progressIds.push(complaint.id);
       const deadline = assignment?.deadline || (
         date >= today ? normalizeBsDate(complaint.deadline) : ''
       );

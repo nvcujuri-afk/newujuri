@@ -13,6 +13,7 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   MAHASHAKHA,
@@ -30,10 +31,15 @@ import {
   createEmptyProjectMonitoringRecord,
 } from '../data/projectMonitoring';
 import type {
+  FiscalYearFilter,
   ProjectMonitoringRecord,
   User,
 } from '../types/nvc';
-import { calculateProjectMonitoringMetrics } from '../utils/projectMonitoring';
+import {
+  calculateProjectMonitoringMetrics,
+  calculateProjectMonthlyChartData,
+  type ProjectMonthlyChartData,
+} from '../utils/projectMonitoring';
 import {
   convertBStoADDate,
   formatBSDateDisplay,
@@ -49,6 +55,7 @@ import {
 
 interface ProjectMonitoringViewProps {
   records: ProjectMonitoringRecord[];
+  fiscalYear: FiscalYearFilter;
   user: User;
   onSave: (record: ProjectMonitoringRecord, isEdit: boolean) => Promise<boolean>;
   onDelete: (id: string) => Promise<boolean>;
@@ -205,11 +212,15 @@ function VoiceTextarea({
 function ProjectMap({
   records,
   province,
+  selectedDistrict,
   onDistrictSelect,
+  onRecordSelect,
 }: {
   records: ProjectMonitoringRecord[];
   province: string;
+  selectedDistrict: string;
   onDistrictSelect: (district: string) => void;
+  onRecordSelect: (record: ProjectMonitoringRecord) => void;
 }) {
   const { features, geoStatus, loadGeoJson } = useNepalDistrictFeatures();
   const [zoom, setZoom] = useState(1);
@@ -230,6 +241,9 @@ function ProjectMap({
   );
   const allowedDistricts = provinceId ? new Set(DISTRICTS_BY_PROVINCE[provinceId] || []) : null;
   const mapViewBox = `${(MAP_WIDTH * (1 - 1 / zoom)) / 2} ${(MAP_HEIGHT * (1 - 1 / zoom)) / 2} ${MAP_WIDTH / zoom} ${MAP_HEIGHT / zoom}`;
+  const selectedRecords = selectedDistrict
+    ? records.filter((record) => normalizeDistrictName(record.district) === selectedDistrict)
+    : [];
 
   const fillFor = (district: string) => {
     if (allowedDistricts && !allowedDistricts.has(district)) return '#e2e8f0';
@@ -243,73 +257,102 @@ function ProjectMap({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-lg border border-slate-100 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/50">
-      {geoStatus === 'loading' ? (
-        <div className="flex h-64 items-center justify-center text-xs text-slate-500">
-          नेपालको जिल्लागत नक्सा लोड हुँदैछ...
-        </div>
-      ) : geoStatus === 'loaded' ? (
-        <svg viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`} className="h-auto w-full" role="img" aria-label="जिल्लागत आयोजना अनुगमन नक्सा">
-          <g transform={`translate(${MAP_WIDTH * (1 - zoom) / 2} ${MAP_HEIGHT * (1 - zoom) / 2}) scale(${zoom})`}>
-          {features.map((feature) => {
-            const count = districtStats.get(feature.districtName)?.count || 0;
-            return (
-              <g
-                key={feature.rawName}
-                className="cursor-pointer"
-                onClick={() => onDistrictSelect(feature.districtName)}
-              >
-                <path d={feature.path} fill={fillFor(feature.districtName)} stroke="white" strokeWidth="1.2" />
-                {count > 0 && (
-                  <text
-                    x={feature.centroid[0]}
-                    y={feature.centroid[1]}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    className="pointer-events-none fill-slate-950 text-[10px] font-bold"
+    <div className="grid gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(260px,1fr)]">
+      <div className="relative min-w-0 overflow-hidden rounded-lg border border-slate-100 bg-slate-50/60 p-2 dark:border-slate-800 dark:bg-slate-950/50">
+        {geoStatus === 'loading' ? (
+          <div className="flex h-[420px] items-center justify-center text-xs text-slate-500">नेपालको जिल्ला नक्सा लोड हुँदैछ...</div>
+        ) : geoStatus === 'loaded' ? (
+          <svg viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`} className="h-[420px] w-full select-none" role="img" aria-label="जिल्लागत आयोजना अनुगमन नक्सा">
+            <g transform={`translate(${MAP_WIDTH * (1 - zoom) / 2} ${MAP_HEIGHT * (1 - zoom) / 2}) scale(${zoom})`}>
+              {features.map((feature) => {
+                const count = districtStats.get(feature.districtName)?.count || 0;
+                const active = selectedDistrict === feature.districtName;
+                return (
+                  <g
+                    key={feature.rawName}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${feature.districtName}: ${count} अनुगमन अभिलेख`}
+                    className="cursor-pointer"
+                    onClick={() => onDistrictSelect(feature.districtName)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        onDistrictSelect(feature.districtName);
+                      }
+                    }}
                   >
-                    {latinToDevanagari(count)}
-                  </text>
-                )}
-              </g>
-            );
-          })}
-          </g>
-        </svg>
-      ) : (
-        <svg viewBox={mapViewBox} className="h-auto w-full" role="img" aria-label="जिल्लागत आयोजना अनुगमन स्थान नक्सा">
-          {Object.entries(DISTRICT_COORDINATES).map(([district, [lat, lon]]) => {
-            const count = districtStats.get(district)?.count || 0;
-            const [x, y] = projectPoint(lon, lat);
-            const active = !allowedDistricts || allowedDistricts.has(district);
-            return (
-              <g
-                key={district}
-                className="cursor-pointer"
-                opacity={active ? 1 : 0.2}
-                onClick={() => onDistrictSelect(district)}
-              >
-                <circle cx={x} cy={y} r={count ? Math.min(22, 7 + Math.sqrt(count) * 4) : 4} fill={count ? '#dc2626' : '#94a3b8'} />
-                {count > 0 && <text x={x} y={y + 3} textAnchor="middle" className="pointer-events-none fill-white text-[9px] font-bold">{latinToDevanagari(count)}</text>}
-              </g>
-            );
-          })}
-        </svg>
-      )}
-      {geoStatus === 'fallback' && (
-        <button
-          type="button"
-          onClick={() => void loadGeoJson()}
-          className="absolute right-2 top-2 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
-        >
-          नक्सा पुनः लोड
-        </button>
-      )}
-      <div className="absolute bottom-2 right-2 flex overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
-        <button type="button" aria-label="नक्सा ठूलो बनाउनुहोस्" onClick={() => setZoom((current) => Math.min(3, current + 0.5))} className="p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"><Plus className="h-4 w-4" /></button>
-        <button type="button" aria-label="नक्सा सानो बनाउनुहोस्" onClick={() => setZoom((current) => Math.max(1, current - 0.5))} className="border-x border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"><Minus className="h-4 w-4" /></button>
-        <button type="button" aria-label="नक्सा रिसेट गर्नुहोस्" onClick={() => setZoom(1)} className="p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"><RotateCcw className="h-3.5 w-3.5" /></button>
+                    <title>{`${feature.districtName} · ${count} अनुगमन अभिलेख`}</title>
+                    <path d={feature.path} fill={fillFor(feature.districtName)} stroke={active ? '#2563eb' : '#fff'} strokeWidth={active ? 2.2 : 1.2} className="dark:stroke-slate-950" />
+                    {count > 0 && (
+                      <text x={feature.centroid[0]} y={feature.centroid[1]} textAnchor="middle" dominantBaseline="central" className="pointer-events-none fill-slate-950 text-[10px] font-bold">
+                        {latinToDevanagari(count)}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+            </g>
+          </svg>
+        ) : (
+          <svg viewBox={mapViewBox} className="h-[420px] w-full" role="img" aria-label="जिल्लागत आयोजना अनुगमन स्थान नक्सा">
+            {Object.entries(DISTRICT_COORDINATES).map(([district, [lat, lon]]) => {
+              const count = districtStats.get(district)?.count || 0;
+              const [x, y] = projectPoint(lon, lat);
+              const active = !allowedDistricts || allowedDistricts.has(district);
+              return (
+                <g key={district} className="cursor-pointer" opacity={active ? 1 : 0.2} onClick={() => onDistrictSelect(district)}>
+                  <circle cx={x} cy={y} r={count ? Math.min(22, 7 + Math.sqrt(count) * 4) : 4} fill={count ? '#dc2626' : '#94a3b8'} />
+                  {count > 0 && <text x={x} y={y + 3} textAnchor="middle" className="pointer-events-none fill-white text-[9px] font-bold">{latinToDevanagari(count)}</text>}
+                </g>
+              );
+            })}
+          </svg>
+        )}
+        {geoStatus === 'fallback' && (
+          <button type="button" onClick={() => void loadGeoJson()} className="absolute right-2 top-2 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">नक्सा पुनः लोड</button>
+        )}
+        <div className="absolute bottom-2 right-2 flex overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
+          <button type="button" aria-label="नक्सा ठूलो बनाउनुहोस्" onClick={() => setZoom((current) => Math.min(3, current + 0.5))} className="p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"><Plus className="h-4 w-4" /></button>
+          <button type="button" aria-label="नक्सा सानो बनाउनुहोस्" onClick={() => setZoom((current) => Math.max(1, current - 0.5))} className="border-x border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"><Minus className="h-4 w-4" /></button>
+          <button type="button" aria-label="नक्सा रिसेट गर्नुहोस्" onClick={() => setZoom(1)} className="p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"><RotateCcw className="h-3.5 w-3.5" /></button>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 border-t border-slate-200 pt-3 text-[10px] text-slate-600 dark:border-slate-800 dark:text-slate-300">
+          <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-sm bg-green-700" />≥८०%</span>
+          <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-sm bg-teal-600" />६०–७९%</span>
+          <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-sm bg-amber-500" />४०–५९%</span>
+          <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-sm bg-red-600" />&lt;४०%</span>
+          <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-sm bg-slate-300" />तथ्याङ्क छैन</span>
+        </div>
       </div>
+      <aside className="min-w-0 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+        {selectedDistrict ? (
+          <>
+            <div className="mb-3 flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">{selectedDistrict}</h3>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{latinToDevanagari(selectedRecords.length)} अनुगमन अभिलेख</p>
+              </div>
+              <button type="button" onClick={() => onDistrictSelect('all')} aria-label="जिल्ला फिल्टर हटाउनुहोस्" className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"><X className="h-4 w-4" /></button>
+            </div>
+            <div className="max-h-[390px] space-y-2 overflow-y-auto">
+              {selectedRecords.map((record) => (
+                <button key={record.id} type="button" onClick={() => onRecordSelect(record)} className="w-full rounded-lg border border-slate-200 p-2 text-left hover:border-blue-300 dark:border-slate-700">
+                  <strong className="block text-xs text-slate-900 dark:text-slate-100">{record.projectName}</strong>
+                  <span className="mt-1 block text-[10px] text-slate-500 dark:text-slate-400">{record.localLevel} · {formatBSDateDisplay(record.monitoringDate)}</span>
+                  <span className="mt-1 block text-[10px] text-slate-600 dark:text-slate-300">भौतिक प्रगति: {latinToDevanagari(record.physicalProgress)}%</span>
+                </button>
+              ))}
+              {selectedRecords.length === 0 && <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">यस जिल्लासँग मिल्ने अभिलेख भेटिएन।</p>}
+            </div>
+          </>
+        ) : (
+          <div className="flex min-h-[220px] flex-col items-center justify-center text-center">
+            <MapPin className="h-7 w-7 text-slate-400" />
+            <p className="mt-3 text-xs leading-5 text-slate-600 dark:text-slate-300">नक्सामा जिल्ला छानेर त्यहाँका अनुगमन अभिलेख र सूचकाङ्क हेर्नुहोस्।</p>
+          </div>
+        )}
+      </aside>
     </div>
   );
 }
@@ -381,6 +424,55 @@ function ProjectMonitoringChart({
           </span>
         ))}
       </div>
+    </section>
+  );
+}
+
+function ProjectMonthlyChart({
+  data,
+  onMonthClick,
+}: {
+  data: ProjectMonthlyChartData;
+  onMonthClick: (monthIndex: number) => void;
+}) {
+  const colors = ['#2563eb', '#f59e0b', '#10b981', '#8b5cf6'];
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div className="mb-3">
+        <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+          महिनाअनुसार आयोजना अनुगमन
+        </h3>
+        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+          छनौट गरिएको आर्थिक वर्षका १२ महिनाको वास्तविक अनुगमन संख्या
+        </p>
+      </div>
+      <CyclingDashboardChart
+        categories={data.categories}
+        series={data.series.map((item, index) => ({
+          name: item.name,
+          color: colors[index % colors.length],
+          values: item.values,
+        }))}
+        type="bar"
+        plotSizeClassName="h-[250px] w-full"
+        formatValue={formatNumber}
+        tooltipDenominators={data.denominators}
+        tooltipDescription="वार्षिक अनुगमन"
+        onCategoryClick={onMonthClick}
+      />
+      {data.series.length > 1 && (
+        <div className="mt-2 flex flex-wrap justify-center gap-3 text-[10px] text-slate-500 dark:text-slate-400">
+          {data.series.map((item, index) => (
+            <span key={item.fiscalYear} className="inline-flex items-center gap-1">
+              <i
+                className="h-2 w-2 rounded-sm"
+                style={{ backgroundColor: colors[index % colors.length] }}
+              />
+              {item.name}
+            </span>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
@@ -571,6 +663,7 @@ function ProjectDetails({ record }: { record: ProjectMonitoringRecord }) {
 
 export function ProjectMonitoringView({
   records,
+  fiscalYear,
   user,
   onSave,
   onDelete,
@@ -587,6 +680,7 @@ export function ProjectMonitoringView({
   const [formRecord, setFormRecord] = useState<ProjectMonitoringRecord | null>(null);
   const [saving, setSaving] = useState(false);
   const [detail, setDetail] = useState<ProjectMonitoringRecord | null>(null);
+  const [monthlyDetail, setMonthlyDetail] = useState<number | null>(null);
   const [reportError, setReportError] = useState('');
 
   const filteredRecords = useMemo(() => records.filter((record) => {
@@ -606,6 +700,10 @@ export function ProjectMonitoringView({
   const metrics = useMemo(
     () => calculateProjectMonitoringMetrics(filteredRecords),
     [filteredRecords]
+  );
+  const monthlyChartData = useMemo(
+    () => calculateProjectMonthlyChartData(records, fiscalYear),
+    [records, fiscalYear]
   );
   const visibleRecords = useMemo(() => (
     riskFilter === 'all'
@@ -781,6 +879,11 @@ export function ProjectMonitoringView({
         />
       </div>
 
+      <ProjectMonthlyChart
+        data={monthlyChartData}
+        onMonthClick={(monthIndex) => setMonthlyDetail(monthIndex)}
+      />
+
       <section className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -798,12 +901,14 @@ export function ProjectMonitoringView({
         <ProjectMap
           records={filteredRecords}
           province={provinceFilter === 'all' ? '' : provinceFilter}
+          selectedDistrict={districtFilter === 'all' ? '' : districtFilter}
           onDistrictSelect={(district) => {
-            setProvinceFilter(getProvinceForDistrict(district) || 'all');
-            setDistrictFilter(district);
+            setProvinceFilter(district === 'all' ? 'all' : getProvinceForDistrict(district) || 'all');
+            setDistrictFilter(district === 'all' ? 'all' : district);
             setLocalLevelFilter('all');
             setPage(1);
           }}
+          onRecordSelect={setDetail}
         />
       </section>
 
@@ -910,6 +1015,44 @@ export function ProjectMonitoringView({
           <form id="project-monitoring-form" onSubmit={(event) => void saveForm(event)}>
             <MonitoringForm record={formRecord} user={user} onChange={setFormRecord} />
           </form>
+        )}
+      </Modal>
+
+      <Modal
+        open={monthlyDetail !== null}
+        onClose={() => setMonthlyDetail(null)}
+        title={
+          monthlyDetail !== null
+            ? `${monthlyChartData.categories[monthlyDetail]} महिनाका आयोजना अनुगमन`
+            : 'महिनाका आयोजना अनुगमन'
+        }
+        subtitle={
+          monthlyDetail !== null
+            ? `${latinToDevanagari(monthlyChartData.recordsByMonth[monthlyDetail]?.length || 0)} अभिलेख`
+            : ''
+        }
+        maxWidth="max-w-4xl"
+      >
+        {monthlyDetail !== null && (
+          <div className="space-y-2">
+            {monthlyChartData.recordsByMonth[monthlyDetail]?.map((record) => (
+              <button
+                key={record.id}
+                type="button"
+                onClick={() => {
+                  setMonthlyDetail(null);
+                  setDetail(record);
+                }}
+                className="w-full rounded-lg border border-slate-200 p-3 text-left hover:border-blue-300 dark:border-slate-700"
+              >
+                <strong className="block text-sm text-slate-900 dark:text-slate-100">{record.projectName}</strong>
+                <span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">{record.province} / {record.district} · {formatBSDateDisplay(record.monitoringDate)}</span>
+              </button>
+            ))}
+            {!monthlyChartData.recordsByMonth[monthlyDetail]?.length && (
+              <p className="py-6 text-center text-sm text-slate-500">यस महिनामा आयोजना अनुगमन अभिलेख उपलब्ध छैन।</p>
+            )}
+          </div>
         )}
       </Modal>
 

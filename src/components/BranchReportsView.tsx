@@ -19,7 +19,7 @@ function countComplaints(name: string, complaints: Complaint[]): BranchReportRow
     (complaint) => (complaint.shakha || complaint.assignedShakha) === name
   );
   const pending = items.filter((complaint) => complaint.status === 'pending').length;
-  const progress = items.filter((complaint) => complaint.status === 'progress').length;
+  const progress = items.filter((complaint) => complaint.status === 'process').length;
   const resolved = items.filter((complaint) => complaint.status === 'resolved').length;
 
   return {
@@ -143,7 +143,7 @@ export function BranchReportsView({ complaints }: { complaints: Complaint[] }) {
           branchSet.has(complaint.shakha || complaint.assignedShakha || '')
       );
       const pending = items.filter((complaint) => complaint.status === 'pending').length;
-      const progress = items.filter((complaint) => complaint.status === 'progress').length;
+      const progress = items.filter((complaint) => complaint.status === 'process').length;
       const resolved = items.filter((complaint) => complaint.status === 'resolved').length;
       return {
         name,

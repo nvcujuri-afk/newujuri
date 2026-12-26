@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type {
   CitizenCharterMonitoringRecord,
+  Complaint,
   EmployeeMonitoringRecord,
   FollowUpActionItem,
   FollowUpSourceType,
@@ -29,6 +30,7 @@ import {
   applyFollowUpUpdate,
   computeFollowUpSummary,
   deriveFollowUpItemsFromMonitoring,
+  findStaleComplaints,
   isFollowUpOverdue,
   loadPersistedFollowUpState,
   mergeFollowUpItems,
@@ -49,6 +51,7 @@ interface FollowUpTrackingViewProps {
   charters: CitizenCharterMonitoringRecord[];
   empMonitoring: EmployeeMonitoringRecord[];
   projects: Project[];
+  complaints?: Complaint[];
   onNotify: (text: string, variant?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
@@ -57,6 +60,7 @@ export function FollowUpTrackingView({
   charters,
   empMonitoring,
   projects,
+  complaints = [],
   onNotify,
 }: FollowUpTrackingViewProps) {
   const todayBs = getCurrentNepaliDate();
@@ -96,6 +100,11 @@ export function FollowUpTrackingView({
   const summary = useMemo(
     () => computeFollowUpSummary(allItems, todayBs),
     [allItems, todayBs]
+  );
+
+  const staleComplaints = useMemo(
+    () => findStaleComplaints(complaints, todayBs, 45),
+    [complaints, todayBs]
   );
 
   const offices = useMemo(() => {
@@ -364,6 +373,45 @@ export function FollowUpTrackingView({
           );
         })}
       </section>
+
+      {staleComplaints.length > 0 && (
+        <section className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 dark:border-amber-900/60 dark:bg-amber-950/30">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                लामो समयदेखि अद्यावधिक नभएका उजुरी ({latinToDevanagari(staleComplaints.length)} वटा · ४५+ दिन)
+              </span>
+            </div>
+            <span className="text-[11px] text-amber-800 dark:text-amber-300">
+              तत्काल Follow-up आवश्यक
+            </span>
+          </div>
+          <div className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {staleComplaints.slice(0, 6).map(({ complaint, lastActivityDate, daysSinceUpdate }) => (
+              <div
+                key={complaint.id}
+                className="rounded-lg border border-amber-200/80 bg-white p-2.5 text-xs dark:border-amber-900/40 dark:bg-slate-900"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                    {complaint.id}
+                  </span>
+                  <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 tabular-nums dark:bg-rose-950/60 dark:text-rose-300">
+                    {latinToDevanagari(daysSinceUpdate)} दिन निष्क्रिय
+                  </span>
+                </div>
+                <p className="mt-1 truncate font-medium text-slate-700 dark:text-slate-200">
+                  {complaint.shakha || complaint.mahashakha || '-'} · {complaint.assignedTo || 'अधिकारी नतोकिएको'}
+                </p>
+                <p className="mt-0.5 text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
+                  अन्तिम अद्यावधिक: {formatBSDateDisplay(lastActivityDate)}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Search & Filters */}
       <div className="grid gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm sm:grid-cols-2 lg:grid-cols-4 dark:border-slate-800 dark:bg-slate-900">

@@ -4,7 +4,9 @@ import {
   createEmptyCitizenCharter,
   normalizeCitizenCharterFacilityAnswer,
 } from '../src/data/citizenCharter';
+import { formatCitizenCharterFromSheet } from '../src/services/sheetsApi';
 import { prepareCitizenCharterDashboardReport } from '../src/utils/dashboardReportData';
+import { filterRecordsByFiscalYear } from '../src/utils/nepaliCalendar';
 
 test('normalizes positive facility answer spacing and spelling without matching "छैन"', () => {
   for (const value of [
@@ -65,7 +67,7 @@ test('facility analysis reconciles positive, negative, partial, missing and inva
   assert.equal(facility.options[0].label, 'छ');
 });
 
-test('facility aggregation removes exact timestamp duplicates and excludes conflicts', () => {
+test('facility aggregation removes exact duplicates but preserves conflicting records', () => {
   const exact = { ...createEmptyCitizenCharter(), timestamp: 'same', f_1: 'छ' };
   const report = prepareCitizenCharterDashboardReport([
     exact,
@@ -79,9 +81,62 @@ test('facility aggregation removes exact timestamp duplicates and excludes confl
 
   assert.ok(facility);
   assert.equal(report.dataIntegrity.sourceRecords, 6);
-  assert.equal(report.dataIntegrity.uniqueRecords, 3);
-  assert.equal(report.dataIntegrity.duplicateRecords, 1);
+  assert.equal(report.dataIntegrity.uniqueRecords, 4);
+  assert.equal(report.dataIntegrity.duplicateRecords, 2);
   assert.equal(report.dataIntegrity.conflictingDuplicateRecords, 2);
   assert.equal(report.dataIntegrity.recordsWithoutStableId, 2);
   assert.equal(facility.positiveCount, 3);
+});
+
+test('preserves five conflicting records that share a timestamp', () => {
+  const records = Array.from({ length: 5 }, (_, index) => ({
+    ...createEmptyCitizenCharter(),
+    timestamp: 'shared-timestamp',
+    m_date: `2083-09-${String(index + 1).padStart(2, '0')}`,
+    m_office: `कार्यालय-${index + 1}`,
+  }));
+  const report = prepareCitizenCharterDashboardReport(records);
+
+  assert.equal(report.dataIntegrity.sourceRecords, 5);
+  assert.equal(report.dataIntegrity.uniqueRecords, 5);
+  assert.equal(report.dataIntegrity.conflictingDuplicateRecords, 5);
+  assert.equal(report.summary.total, 5);
+});
+
+test('all fiscal-year view retains valid records with missing monitoring dates', () => {
+  const record = formatCitizenCharterFromSheet({
+    timestamp: '2026-12-07T12:08:33.608Z',
+    m_date: '',
+    m_office: 'इलाका प्रशासन कार्यालय चैनपुर',
+    m_jilla: 'संखुवासभा',
+    m_sthaaniya: 'चैनपुर',
+  });
+  assert.ok(record);
+  assert.equal(record.m_date, '');
+  assert.equal(
+    filterRecordsByFiscalYear(
+      [record],
+      'all',
+      (item) => item.m_date,
+      true
+    ).length,
+    1
+  );
+  assert.equal(
+    filterRecordsByFiscalYear(
+      [record],
+      'all',
+      (item) => item.m_date
+    ).length,
+    0
+  );
+  assert.equal(prepareCitizenCharterDashboardReport([record]).summary.total, 1);
+});
+
+test('blank sheet rows without identity are excluded', () => {
+  assert.equal(formatCitizenCharterFromSheet({
+    timestamp: '',
+    m_date: '',
+    m_office: '',
+  }), null);
 });

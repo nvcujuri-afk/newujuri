@@ -49,17 +49,17 @@
       "pages": 23,
       "chunks": 23,
       "reason": "धेरै Latin अक्षर र थोरै देवनागरी अक्षर भेटिए; मूल PDF सँग font mapping जाँच नभएसम्म यी chunks retrieval बाट रोकिएका छन्।",
-      "encoding_suspected_chunks": 23
+      "encoding_suspected_chunks": 8
     },
     {
       "file": "रा.स.के. (कार्य संचालन) नियमावली, २०६५.pdf",
       "sha256": "98dfc9e108450536b6c01bf1292e4244500026c3a8fb276098ffd6291dca1c22",
       "title": "रा.स.के. (कार्य संचालन) नियमावली, २०६५",
-      "status": "encoding_review_required",
+      "status": "verification_pending",
       "pages": 9,
       "chunks": 9,
-      "reason": "धेरै Latin अक्षर र थोरै देवनागरी अक्षर भेटिए; मूल PDF सँग font mapping जाँच नभएसम्म यी chunks retrieval बाट रोकिएका छन्।",
-      "encoding_suspected_chunks": 9
+      "reason": "प्रमाणित पाठ corpus मा लागू भयो; दफा संरचना, आधिकारिक नाम र संशोधन अवस्था Admin समीक्षा बाँकी।",
+      "encoding_suspected_chunks": 0
     },
     {
       "file": "सार्वजनिक खरिद ऐन, २०६३.pdf",

@@ -1,6 +1,13 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { Component, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Calendar as CalendarIcon,
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
+  X,
+} from 'lucide-react';
 import {
   getCurrentNepaliDate,
   getMonthCalendarMatrix,
@@ -430,4 +437,73 @@ export function NepaliDatePicker({
           : calendarPopup)}
     </div>
   );
+}
+
+interface ErrorBoundaryProps {
+  children: React.ReactNode;
+  onReset?: () => void;
+  title?: string;
+}
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  errorMessage: string;
+}
+
+export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false, errorMessage: '' };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return {
+      hasError: true,
+      errorMessage: error?.message || 'अप्रत्याशित प्राविधिक त्रुटि देखियो।',
+    };
+  }
+
+  componentDidCatch(error: Error) {
+    if (import.meta.env?.DEV) {
+      console.error('[ErrorBoundary]', error);
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="mx-auto my-8 max-w-lg rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-sm dark:border-rose-900/60 dark:bg-slate-900">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-400">
+            <AlertTriangle className="h-6 w-6" />
+          </div>
+          <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+            {this.props.title || 'यो खण्ड लोड गर्दा प्राविधिक समस्या आयो'}
+          </h3>
+          <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400">
+            अन्य मोड्युलहरू सुरक्षित छन्। कृपया पुनः प्रयास गर्नुहोस् वा ड्यासबोर्डमा फर्कनुहोस्।
+          </p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => this.setState({ hasError: false, errorMessage: '' })}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B5698] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#144377]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              पुनः प्रयास गर्नुहोस्
+            </button>
+            {this.props.onReset && (
+              <button
+                type="button"
+                onClick={() => {
+                  this.setState({ hasError: false, errorMessage: '' });
+                  this.props.onReset?.();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                ड्यासबोर्डमा फर्कनुहोस्
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }

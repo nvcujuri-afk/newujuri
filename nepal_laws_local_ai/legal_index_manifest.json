@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-26T14:47:04.139Z",
+  "source_hash": "f155b99c41a20eb9023fae0ca02b4fdd6ff0f99335208a801e2f586f2505f2b6",
+  "bm25_index_source_hash": "f155b99c41a20eb9023fae0ca02b4fdd6ff0f99335208a801e2f586f2505f2b6",
+  "ingestion_report_sha256": "b6050746088b19b64cdead4cf13c6dc1331637812b7d2dea49ff21098961516b",
+  "bm25_index": {
+    "file": "legal_index.json",
+    "sha256": "c4af6930d1358dad0d8008a8a2e3570d73c7ddb947319a6f2f96ea6a795d0b20"
+  },
+  "vector_index": {
+    "file": "legal_vector_index.json",
+    "sha256": "6100aa48f7945d237fb02078b856f2403094a7b78c0e4f6392c5f1821eedc480",
+    "embedding_model": "nomic-embed-text",
+    "dimension": 768
+  }
+}

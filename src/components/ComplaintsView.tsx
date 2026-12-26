@@ -624,19 +624,18 @@ export function ComplaintsView({
 
           <div className="flex flex-wrap items-center gap-2">
             <select
-              value={openOnly ? 'open_only' : statusFilter}
+              value={statusFilter}
               onChange={(e) => {
-                setOpenOnly(e.target.value === 'open_only');
-                setStatusFilter(e.target.value === 'open_only' ? '' : e.target.value);
+                setOpenOnly(false);
+                setStatusFilter(e.target.value);
                 setPage(1);
               }}
               className="rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
             >
               <option value="">सबै स्थिति</option>
               <option value="pending">{statusLabelNepali('pending')}</option>
-              <option value="progress">{statusLabelNepali('progress')}</option>
+              <option value="process">{statusLabelNepali('process')}</option>
               <option value="resolved">{statusLabelNepali('resolved')}</option>
-              <option value="open_only">काम बाँकी वा चालु</option>
             </select>
 
             <select
@@ -1499,7 +1498,7 @@ export function ComplaintsView({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
               >
                 <option value="pending">{statusLabelNepali('pending')}</option>
-                <option value="progress">{statusLabelNepali('progress')}</option>
+                <option value="process">{statusLabelNepali('process')}</option>
                 <option value="resolved">{statusLabelNepali('resolved')}</option>
               </select>
             </div>

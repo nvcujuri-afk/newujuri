@@ -4,6 +4,7 @@ import {
   type ComplaintAnalysisInput,
 } from './legalRag';
 import type { ProceduralKnowledgeSource } from './procedureRag';
+import type { AiQueryIntent } from './aiQueryRouter';
 
 const OLLAMA_BASE_URL = (process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
 const OLLAMA_TIMEOUT_MS = Number(process.env.OLLAMA_TIMEOUT_MS || 25000);
@@ -170,7 +171,8 @@ export async function chatWithOllama(
   contextSummary: string,
   history: Array<{ role: 'user' | 'assistant'; text: string }>,
   retrievedSources: SuggestedLaw[] = [],
-  proceduralSources: ProceduralKnowledgeSource[] = []
+  proceduralSources: ProceduralKnowledgeSource[] = [],
+  intent: AiQueryIntent = 'GENERAL_QUERY'
 ): Promise<{ reply: string; model?: string; ok: boolean; error?: string }> {
   const fallbackReply = buildVerifiedLocalRagReply(
     message,
@@ -178,18 +180,26 @@ export async function chatWithOllama(
     retrievedSources,
     proceduralSources
   );
-  if (isNvcMandateQuestion(message)) {
+  if (intent === 'LEGAL_QUERY' && isNvcMandateQuestion(message)) {
     return {
       ok: true,
       reply: fallbackReply,
       model: 'verified-legal-rag',
     };
   }
-  if (proceduralSources.length > 0) {
+  if (intent === 'LEGAL_QUERY' && proceduralSources.length > 0) {
     return {
       ok: true,
       reply: fallbackReply,
       model: 'verified-procedure-rag',
+    };
+  }
+
+  if (intent === 'LEGAL_QUERY' && retrievedSources.length === 0) {
+    return {
+      ok: true,
+      reply: 'उपलब्ध प्रमाणित कानुनी दस्तावेजमा यस प्रश्नसँग प्रत्यक्ष सम्बन्धित प्रावधान फेला परेन। कृपया सम्बन्धित नियमावली वा दस्तावेजको संस्करण प्रमाणीकरण गर्नुहोस्।',
+      model: 'verified-local-rag',
     };
   }
 
@@ -210,7 +220,9 @@ export async function chatWithOllama(
     };
   }
 
-  const historyText = history
+  const historyText = intent === 'LEGAL_QUERY'
+    ? ''
+    : history
     .slice(-6)
     .map((h) => `${h.role === 'user' ? 'प्रयोगकर्ता' : 'सहायक'}: ${h.text}`)
     .join('\n');
@@ -233,7 +245,7 @@ ${historyText ? `\nअघिल्लो संवाद:\n${historyText}\n` : '
 
   try {
     const reply = await callOllamaGenerate(status.activeModel, prompt, false);
-    if (!isUsableChatReply(reply, verifiedSources)) {
+    if (!isUsableChatReply(reply, verifiedSources, intent)) {
       return {
         ok: true,
         reply: fallbackReply,
@@ -429,7 +441,47 @@ function buildProcedureBasedReply(
     .join('\n\n');
 }
 
-function isUsableChatReply(reply: string, sources: SuggestedLaw[]): boolean {
+export function validateLegalCitation(
+  reply: string,
+  sources: SuggestedLaw[]
+): boolean {
+  const normalizedReply = reply.trim();
+  if (!normalizedReply || sources.length === 0) return false;
+
+  const normalizeDigits = (value: string) =>
+    value.replace(/[०-९]/g, (digit) => '०१२३४५६७८९'.indexOf(digit).toString());
+  const citedSections = [...normalizedReply.matchAll(
+    /(?:दफा|नियम|धारा)\s*([०-९0-9]+)/g
+  )].map((match) => normalizeDigits(match[1]));
+  const sourceSections = sources
+    .map((source) => source.section)
+    .filter((section): section is string => Boolean(section))
+    .map((section) => normalizeDigits(section.match(/[०-९0-9]+/)?.[0] || ''));
+
+  if (
+    citedSections.length > 0 &&
+    !citedSections.some((section) => sourceSections.includes(section))
+  ) {
+    return false;
+  }
+
+  return sources.some((source) => {
+    const hasName = normalizedReply.includes(source.name);
+    const hasSection = Boolean(
+      source.section && normalizedReply.includes(source.section)
+    );
+    const hasChunk = Boolean(
+      source.chunkId && normalizedReply.includes(source.chunkId)
+    );
+    return hasName && (hasSection || hasChunk);
+  });
+}
+
+function isUsableChatReply(
+  reply: string,
+  sources: SuggestedLaw[],
+  intent: AiQueryIntent
+): boolean {
   const normalizedReply = reply.trim();
   if (
     normalizedReply.length < 25 ||
@@ -440,12 +492,18 @@ function isUsableChatReply(reply: string, sources: SuggestedLaw[]): boolean {
   ) {
     return false;
   }
-  if (sources.length === 0) return true;
-  return sources.some(
-    (source) =>
-      normalizedReply.includes(source.name) ||
-      Boolean(source.section && normalizedReply.includes(source.section)) ||
-      Boolean(source.chunkId && normalizedReply.includes(source.chunkId))
+  if (sources.length === 0) return intent !== 'LEGAL_QUERY';
+  if (intent === 'LEGAL_QUERY') {
+    const hasComplaintAnalyticsLeak =
+      /कुल उजुरी|काम बाँकी|चालु उजुरी|फर्छ्यौट भएका|शाखागत उजुरी|जिल्लागत उजुरी/.test(
+        normalizedReply
+      );
+    return !hasComplaintAnalyticsLeak && validateLegalCitation(normalizedReply, sources);
+  }
+  return sources.some((source) =>
+    normalizedReply.includes(source.name) ||
+    Boolean(source.section && normalizedReply.includes(source.section)) ||
+    Boolean(source.chunkId && normalizedReply.includes(source.chunkId))
   );
 }
 

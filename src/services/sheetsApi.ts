@@ -1,6 +1,7 @@
 import {
   canonicalMahashakha,
   canonicalShakha,
+  getDistrictId,
   normalizeDistrictName,
   normalizeFinalDecisionType,
   normalizeProvinceName,
@@ -35,6 +36,7 @@ import {
   normalizeEmployeeMonitoringDate,
   normalizeEmployeeMonitoringTime,
 } from '../utils/employeeMonitoringDate';
+import { parseEmployeeMonitoringNumber } from '../utils/employeeMonitoringAnalytics';
 import {
   formatComplaintFromSheet,
   normalizeSourceCode,
@@ -43,6 +45,8 @@ import {
 
 export {
   formatComplaintFromSheet,
+  getComplaintStatusLabel,
+  normalizeComplaintStatus,
   normalizeSourceCode,
   normalizeStatusCode,
 } from './complaintSheetMapper';
@@ -407,6 +411,27 @@ export function formatEmployeeMonitoringFromSheet(raw: Record<string, unknown>):
   const id = get('ID', 'id');
   const officeName = get('officeName', 'कार्यालय_नाम');
   if (!id && !officeName) return null;
+  const rawDistrict = getRawField(raw, 'district', 'जिल्ला');
+  const normalizedDistrict = normalizeDistrictName(
+    typeof rawDistrict === 'string' || typeof rawDistrict === 'number'
+      ? rawDistrict
+      : String(rawDistrict ?? '')
+  );
+  const districtId = getDistrictId(normalizedDistrict);
+  if (
+    import.meta.env?.DEV &&
+    districtId &&
+    ['MUSTANG', 'TEHRATHUM', 'MAKWANPUR'].includes(districtId)
+  ) {
+    console.info('[employee-monitoring] sheet district trace', {
+      rawDistrict,
+      normalizedDistrict,
+      districtId,
+      rawWorkingStaff: getRawField(raw, 'workingStaff', 'हाल_कार्यरत'),
+      rawTimeCount: getRawField(raw, 'timeViolationCount', 'समय_गणना'),
+      rawUniformCount: getRawField(raw, 'uniformViolationCount', 'पोशाक_गणना'),
+    });
+  }
 
   const uniformEmployees = parseEmployeesField(raw.uniformEmployees ?? raw['पोशाक_कर्मचारीहरु']);
   const timeEmployees = parseEmployeesField(raw.timeEmployees ?? raw['समय_कर्मचारीहरु']);
@@ -433,16 +458,24 @@ export function formatEmployeeMonitoringFromSheet(raw: Record<string, unknown>):
     officeOfficialName: get('officeOfficialName', 'कार्यालय_अधिकृत'),
     officeOfficialPost: get('officeOfficialPost', 'अधिकृत_पद'),
     province: normalizeProvinceName(get('province', 'प्रदेश')),
-    district: normalizeDistrictName(get('district', 'जिल्ला')) || get('district'),
+    district: normalizedDistrict || get('district'),
     localLevel: get('localLevel', 'स्थानीय_तह'),
     shakha: canonicalShakha(get('shakha', 'सम्बन्धित शाखा')),
     mahashakha: canonicalMahashakha(get('mahashakha', 'महाशाखा')),
-    uniformViolationCount: Number(get('uniformViolationCount', 'पोशाक_गणना')) || uniformEmployees.length,
-    timeViolationCount: Number(get('timeViolationCount', 'समय_गणना')) || timeEmployees.length,
+    uniformViolationCount:
+      parseEmployeeMonitoringNumber(get('uniformViolationCount', 'पोशाक_गणना')) ??
+      uniformEmployees.length,
+    timeViolationCount:
+      parseEmployeeMonitoringNumber(get('timeViolationCount', 'समय_गणना')) ??
+      timeEmployees.length,
     previousAbsenceViolationCount:
-      Number(get('previousAbsenceViolationCount', 'अघिल्लो_मिति_अनुपस्थित_गणना')) ||
-      previousAbsenceEmployees.length,
-    notFoundViolationCount: Number(get('notFoundViolationCount', 'कार्यकक्षमा_नभेटिएका_गणना')) || notFoundEmployees.length,
+      parseEmployeeMonitoringNumber(
+        get('previousAbsenceViolationCount', 'अघिल्लो_मिति_अनुपस्थित_गणना')
+      ) ?? previousAbsenceEmployees.length,
+    notFoundViolationCount:
+      parseEmployeeMonitoringNumber(
+        get('notFoundViolationCount', 'कार्यकक्षमा_नभेटिएका_गणना')
+      ) ?? notFoundEmployees.length,
     uniformEmployees,
     timeEmployees,
     previousAbsenceEmployees,

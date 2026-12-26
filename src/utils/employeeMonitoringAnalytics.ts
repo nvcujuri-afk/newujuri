@@ -1,4 +1,5 @@
 import type { EmployeeMonitoringRecord, MonitoringEmployeeEntry } from '../types/nvc';
+import { devanagariToLatin } from './nepaliCalendar';
 
 export type EmployeeMonitoringViolationType =
   | 'time'
@@ -33,6 +34,19 @@ const CATEGORY_FIELDS: Record<
 
 function normalized(value?: string): string {
   return String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+}
+
+export function parseEmployeeMonitoringNumber(
+  value?: number | string | null
+): number | null {
+  if (value === null || value === undefined) return null;
+  const cleaned = devanagariToLatin(String(value))
+    .trim()
+    .replace(/,/g, '')
+    .replace(/\s+/g, '');
+  if (!cleaned) return null;
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
 function sameEmployee(left: MonitoringEmployeeEntry, right: MonitoringEmployeeEntry): boolean {
@@ -77,9 +91,9 @@ export function getMonitoringViolationCount(
   record: EmployeeMonitoringRecord,
   type: EmployeeMonitoringViolationType,
 ): number {
-  const saved = Number(record[CATEGORY_FIELDS[type].count]) || 0;
+  const saved = parseEmployeeMonitoringNumber(record[CATEGORY_FIELDS[type].count]);
   const entries = getMonitoringEmployees(record, type);
-  return Math.max(saved, countUniqueMonitoringEmployees(entries));
+  return Math.max(saved ?? 0, countUniqueMonitoringEmployees(entries));
 }
 
 export interface EmployeeMonitoringCompliance {
@@ -87,6 +101,54 @@ export interface EmployeeMonitoringCompliance {
   checkedPersonInspections: number | null;
   rate: number | null;
   rateUnavailableReason?: string;
+}
+
+export interface EmployeeMonitoringIndicatorRates {
+  timeCount: number;
+  uniformCount: number;
+  timeCheckedPersonInspections: number | null;
+  uniformCheckedPersonInspections: number | null;
+  timeRate: number | null;
+  uniformRate: number | null;
+  timeUnavailableReason?: string;
+  uniformUnavailableReason?: string;
+}
+
+export function calculateEmployeeMonitoringIndicatorRates(
+  records: readonly EmployeeMonitoringRecord[]
+): EmployeeMonitoringIndicatorRates {
+  let timeCount = 0;
+  let uniformCount = 0;
+  let checkedPersonInspections = 0;
+  let complete = records.length > 0;
+
+  records.forEach((record) => {
+    timeCount += getMonitoringViolationCount(record, 'time');
+    uniformCount += getMonitoringViolationCount(record, 'uniform');
+
+    const checked = parseEmployeeMonitoringNumber(record.workingStaff);
+    if (checked === null) {
+      complete = false;
+      return;
+    }
+    checkedPersonInspections += checked;
+  });
+
+  const available =
+    complete &&
+    checkedPersonInspections > 0 &&
+    timeCount <= checkedPersonInspections &&
+    uniformCount <= checkedPersonInspections;
+  return {
+    timeCount,
+    uniformCount,
+    timeCheckedPersonInspections: available ? checkedPersonInspections : null,
+    uniformCheckedPersonInspections: available ? checkedPersonInspections : null,
+    timeRate: available ? (timeCount / checkedPersonInspections) * 100 : null,
+    uniformRate: available ? (uniformCount / checkedPersonInspections) * 100 : null,
+    timeUnavailableReason: available ? undefined : 'समय अनुगमनका कर्मचारी संख्या उपलब्ध छैन।',
+    uniformUnavailableReason: available ? undefined : 'पोशाक अनुगमनका कर्मचारी संख्या उपलब्ध छैन।',
+  };
 }
 
 export function calculateEmployeeMonitoringCompliance(

@@ -100,7 +100,16 @@ export async function handler(
     };
 
     const ragResult = analyzeComplaintWithCentralRag(input);
-    const finalResult = await enhanceAnalysisWithOllama(input, ragResult);
+    const isNetlifyRuntime =
+      process.env.NETLIFY === 'true' ||
+      Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
+    const finalResult = isNetlifyRuntime
+      ? {
+          ...ragResult,
+          source: 'local-rag',
+          modelUsed: 'local-rag (Netlify; Ollama unavailable)',
+        }
+      : await enhanceAnalysisWithOllama(input, ragResult);
 
     return jsonResponse(200, {
       success: true,

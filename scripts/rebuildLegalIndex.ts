@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -8,11 +9,38 @@ const ROOT = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(ROOT, 'nepal_laws_local_ai');
 const STRUCTURED_PATH = path.join(DATA_DIR, 'laws_structured.json');
 const CHUNKS_PATH = path.join(DATA_DIR, 'laws_chunks.jsonl');
+const SUPPLEMENTAL_CHUNKS_PATH = path.join(DATA_DIR, 'project_pdf_chunks.jsonl');
+const INGESTION_REPORT_PATH = path.join(DATA_DIR, 'project_pdf_ingestion_report.json');
 const INDEX_PATH = path.join(DATA_DIR, 'legal_index.json');
 const PROCEDURES_PATH = path.join(DATA_DIR, 'nvc_procedures.json');
 const CHECKPOINT_PATH = path.join(DATA_DIR, '.rebuild_checkpoint.json');
+const MANIFEST_PATH = path.join(DATA_DIR, 'legal_index_manifest.json');
 
 export const LEGAL_INDEX_VERSION = '2.0.0';
+
+function sha256File(file: string): string {
+  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+function combinedSourceHash(): string {
+  const primary = fs.existsSync(CHUNKS_PATH) ? fs.readFileSync(CHUNKS_PATH) : Buffer.from('');
+  const supplemental = fs.existsSync(SUPPLEMENTAL_CHUNKS_PATH)
+    ? fs.readFileSync(SUPPLEMENTAL_CHUNKS_PATH)
+    : Buffer.from('');
+  return crypto.createHash('sha256').update(primary).update(Buffer.from('\n')).update(supplemental).digest('hex');
+}
+
+function promoteFile(target: string, temporary: string) {
+  const backup = `${target}.atomic-backup-${Date.now()}`;
+  if (fs.existsSync(target)) fs.renameSync(target, backup);
+  try {
+    fs.renameSync(temporary, target);
+  } catch (error) {
+    if (fs.existsSync(backup)) fs.renameSync(backup, target);
+    throw error;
+  }
+  if (fs.existsSync(backup)) fs.rmSync(backup);
+}
 
 interface RawSubSection {
   नं?: string;
@@ -406,8 +434,12 @@ function rebuildAll() {
   }
 
   // Write enriched files
-  fs.writeFileSync(CHUNKS_PATH, enrichedLines.join('\n') + '\n', 'utf8');
-  fs.writeFileSync(STRUCTURED_PATH, JSON.stringify(structured, null, 2), 'utf8');
+  const chunksTemporary = `${CHUNKS_PATH}.rebuild-${Date.now()}`;
+  const structuredTemporary = `${STRUCTURED_PATH}.rebuild-${Date.now()}`;
+  fs.writeFileSync(chunksTemporary, enrichedLines.join('\n') + '\n', 'utf8');
+  fs.writeFileSync(structuredTemporary, JSON.stringify(structured, null, 2), 'utf8');
+  promoteFile(CHUNKS_PATH, chunksTemporary);
+  promoteFile(STRUCTURED_PATH, structuredTemporary);
 
   const indexPayload = {
     version: LEGAL_INDEX_VERSION,
@@ -415,11 +447,15 @@ function rebuildAll() {
     source_acts_count: structured.length,
     total_chunks_count: enrichedLines.length,
     deduplicated_removed: deduplicatedCount,
+    source_chunks_sha256: sha256File(CHUNKS_PATH),
+    structured_source_sha256: sha256File(STRUCTURED_PATH),
     domain_indices: domainIndices,
     act_lookup: actLookup,
     section_lookup: sectionLookup,
   };
-  fs.writeFileSync(INDEX_PATH, JSON.stringify(indexPayload, null, 2), 'utf8');
+  const indexTemporary = `${INDEX_PATH}.rebuild-${Date.now()}`;
+  fs.writeFileSync(indexTemporary, JSON.stringify(indexPayload, null, 2), 'utf8');
+  promoteFile(INDEX_PATH, indexTemporary);
 
   // Preserve nvc_procedures.json if already built with NVC Rules 2065 & Directives 2068
   if (!fs.existsSync(PROCEDURES_PATH)) {
@@ -452,6 +488,25 @@ function rebuildAll() {
       deduplicatedRemoved: deduplicatedCount,
     }, null, 2)
   );
+  const existingManifest = fs.existsSync(MANIFEST_PATH)
+    ? JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'))
+    : {};
+  const manifest = {
+    ...existingManifest,
+    version: 1,
+    updated_at: new Date().toISOString(),
+    source_hash: combinedSourceHash(),
+    bm25_index_source_hash: combinedSourceHash(),
+    ingestion_report_sha256: fs.existsSync(INGESTION_REPORT_PATH)
+      ? crypto.createHash('sha256').update(fs.readFileSync(INGESTION_REPORT_PATH)).digest('hex')
+      : '',
+    bm25_index: {
+      file: path.basename(INDEX_PATH),
+      sha256: sha256File(INDEX_PATH),
+    },
+  };
+  fs.writeFileSync(`${MANIFEST_PATH}.tmp`, JSON.stringify(manifest, null, 2), 'utf8');
+  fs.renameSync(`${MANIFEST_PATH}.tmp`, MANIFEST_PATH);
 
   console.log('Rebuild completed:', {
     version: LEGAL_INDEX_VERSION,

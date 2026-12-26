@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { EmployeeMonitoringRecord } from '../types/nvc';
 import {
+  calculateEmployeeMonitoringIndicatorRates,
   calculateEmployeeMonitoringCompliance,
   getMonitoringViolationCount,
 } from './employeeMonitoringAnalytics';
@@ -65,4 +66,46 @@ test('keeps the rate unavailable when a violation count has no matching employee
   ]);
   assert.equal(result.rate, null);
   assert.ok(result.rateUnavailableReason);
+});
+
+test('calculates time and uniform rates from counts and working staff without employee details', () => {
+  const result = calculateEmployeeMonitoringIndicatorRates([
+    record({
+      workingStaff: '१०',
+      timeViolationCount: 2,
+      uniformViolationCount: 0,
+      timeEmployees: [],
+      uniformEmployees: [],
+    }),
+  ]);
+
+  assert.equal(result.timeCount, 2);
+  assert.equal(result.uniformCount, 0);
+  assert.equal(result.timeCheckedPersonInspections, 10);
+  assert.equal(result.uniformCheckedPersonInspections, 10);
+  assert.equal(result.timeRate, 20);
+  assert.equal(result.uniformRate, 0);
+});
+
+test('keeps indicator rates unavailable only when the working staff denominator is missing', () => {
+  const result = calculateEmployeeMonitoringIndicatorRates([
+    record({ workingStaff: '', timeViolationCount: 2, uniformViolationCount: 1 }),
+  ]);
+
+  assert.equal(result.timeRate, null);
+  assert.equal(result.uniformRate, null);
+  assert.ok(result.timeUnavailableReason);
+  assert.ok(result.uniformUnavailableReason);
+});
+
+test('includes zero working staff records in a district denominator without invalidating the rate', () => {
+  const result = calculateEmployeeMonitoringIndicatorRates([
+    record({ workingStaff: 10, timeViolationCount: 2, uniformViolationCount: 1 }),
+    record({ workingStaff: 0, timeViolationCount: 0, uniformViolationCount: 0 }),
+  ]);
+
+  assert.equal(result.timeCheckedPersonInspections, 10);
+  assert.equal(result.uniformCheckedPersonInspections, 10);
+  assert.equal(result.timeRate, 20);
+  assert.equal(result.uniformRate, 10);
 });

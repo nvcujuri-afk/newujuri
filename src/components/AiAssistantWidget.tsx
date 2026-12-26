@@ -1,7 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Bot, Send, Sparkles, X } from 'lucide-react';
 import { buildComplaintsContextSummary, chatWithNvcAssistant } from '../services/aiService';
-import type { Complaint } from '../types/nvc';
+import type {
+  CitizenCharterMonitoringRecord,
+  Complaint,
+  EmployeeMonitoringRecord,
+  SurveyRecord,
+} from '../types/nvc';
+import { answerDashboardDataQuery } from '../utils/aiIntelligence';
 
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -10,11 +16,22 @@ interface ChatMessage {
 
 const QUICK_PROMPTS = [
   'हालको उजुरी अवस्थाको संक्षिप्त सारांश दिनुहोस्',
+  'जोखिम र Early Warning विश्लेषण देखाउनुहोस्',
   'भ्रष्टाचार निवारण ऐन अनुसार छानविनको प्रक्रिया के हो?',
   'तामेली वा सुझाव/निर्देशन निर्णय कहिले गरिन्छ?',
 ];
 
-export function AiAssistantWidget({ complaints }: { complaints: Complaint[] }) {
+export function AiAssistantWidget({
+  complaints,
+  charters = [],
+  empMonitoring = [],
+  surveys = [],
+}: {
+  complaints: Complaint[];
+  charters?: CitizenCharterMonitoringRecord[];
+  empMonitoring?: EmployeeMonitoringRecord[];
+  surveys?: SurveyRecord[];
+}) {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -52,6 +69,21 @@ export function AiAssistantWidget({ complaints }: { complaints: Complaint[] }) {
     setTimeout(() => {
       scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
     }, 50);
+
+    const localDataAnswer = answerDashboardDataQuery(clean, {
+      complaints,
+      charters,
+      empMonitoring,
+      surveys,
+    });
+    if (localDataAnswer.matched) {
+      setMessages((prev) => [...prev, { role: 'assistant', text: localDataAnswer.reply }]);
+      setLoading(false);
+      setTimeout(() => {
+        scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+      }, 50);
+      return;
+    }
 
     const result = await chatWithNvcAssistant(clean, contextSummary, messages);
     setMessages((prev) => [...prev, { role: 'assistant', text: result.reply }]);

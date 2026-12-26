@@ -9,6 +9,7 @@ import {
 import { getCanonicalProvinceName } from '../src/data/nepalData';
 import {
   prepareCitizenCharterDashboardReport,
+  prepareEmployeeMonitoringDashboardReport,
   prepareSurveyDashboardReport,
 } from '../src/utils/dashboardReportData';
 
@@ -17,6 +18,25 @@ test('Sheets adapters map complaint and employee aliases without changing source
     id: 'complaint-1',
     province: 'बाग्मती',
     district: 'बाग्लुङ',
+  });
+
+  test('Employee Monitoring Sheets preserve target district and numeric count data', () => {
+    const records = ['MUSTANG', 'TEHRATHUM', 'MAKWANPUR'].map((district, index) =>
+      formatEmployeeMonitoringFromSheet({
+        id: `employee-${index}`,
+        officeName: `कार्यालय ${index}`,
+        district,
+        हाल_कार्यरत: '१०',
+        समय_गणना: '२',
+        पोशाक_गणना: '०',
+      })
+    );
+    assert.ok(records.every(Boolean));
+    const validRecords = records.filter((record) => record !== null);
+    const report = prepareEmployeeMonitoringDashboardReport(validRecords);
+    assert.equal(report.districtStats['मुस्ताङ']?.timeRate, 20);
+    assert.equal(report.districtStats['तेह्रथुम']?.uniformRate, 0);
+    assert.equal(report.districtStats['मकवानपुर']?.timeCheckedPersonInspections, 10);
   });
   const employee = formatEmployeeMonitoringFromSheet({
     id: 'employee-1',

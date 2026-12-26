@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { KeyRound, Moon, Plus, RefreshCw, Shield, Sun, Trash2, Users } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import * as XLSX from 'xlsx';
+import { Download, KeyRound, Moon, Plus, RefreshCw, Search, Shield, Sun, Trash2, Users } from 'lucide-react';
 import { ACTIVE_SHAKHA_CODES, MAHASHAKHA, SHAKHA, parentMahashakhaForShakha } from '../data/nepalData';
 import type { AuditLog, User, UserRole } from '../types/nvc';
 import { getFromGoogleSheets, postToGoogleSheets } from '../services/sheetsApi';
@@ -369,9 +370,58 @@ export function AuditLogsView({
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [actionFilter, setActionFilter] = useState('all');
+  const [resultFilter, setResultFilter] = useState<'all' | 'success' | 'failure'>('all');
   const [pendingAction, setPendingAction] = useState<
     { type: 'delete'; id: string } | { type: 'clear' } | null
   >(null);
+
+  const actionOptions = useMemo(() => {
+    const unique = new Set<string>();
+    logs.forEach((l) => l.action && unique.add(l.action));
+    return Array.from(unique);
+  }, [logs]);
+
+  const filteredLogs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return logs.filter((entry) => {
+      if (actionFilter !== 'all' && entry.action !== actionFilter) return false;
+      if (resultFilter === 'success' && entry.result !== 'success') return false;
+      if (resultFilter === 'failure' && entry.result === 'success') return false;
+      if (!q) return true;
+      return [
+        entry.username,
+        entry.name,
+        entry.role,
+        entry.shakha,
+        entry.mahashakha,
+        entry.action,
+        AUDIT_ACTION_LABELS[entry.action],
+        entry.recordId,
+      ]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
+    });
+  }, [logs, searchQuery, actionFilter, resultFilter]);
+
+  const exportAuditLogsExcel = () => {
+    if (filteredLogs.length === 0) return;
+    const rows = filteredLogs.map((entry) => ({
+      'मिति / समय': formatAuditTimestamp(entry.timestamp),
+      प्रयोगकर्ता: entry.name || entry.username,
+      Username: entry.username,
+      भूमिका: entry.role || '-',
+      'शाखा / महाशाखा': entry.shakha || entry.mahashakha || '-',
+      कार्य: AUDIT_ACTION_LABELS[entry.action] || entry.action,
+      'रेकर्ड नं.': entry.recordId || '-',
+      नतिजा: entry.result === 'success' ? 'सफल' : 'असफल',
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'AuditLogs');
+    XLSX.writeFile(wb, 'nvc-audit-logs.xlsx');
+  };
 
   const loadAuditLogs = useCallback(async () => {
     setLoading(true);
@@ -429,10 +479,19 @@ export function AuditLogsView({
             सबै प्रयोगकर्ताका लगइन र प्रणालीमा गरिएका परिवर्तनहरू
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-slate-500 tabular-nums">
-            जम्मा {logs.length} अभिलेख
+            देखाइएको {filteredLogs.length} / {logs.length} अभिलेख
           </span>
+          <button
+            type="button"
+            onClick={exportAuditLogsExcel}
+            disabled={loading || filteredLogs.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Excel
+          </button>
           <button
             type="button"
             onClick={() => void loadAuditLogs()}
@@ -454,6 +513,42 @@ export function AuditLogsView({
         </div>
       </div>
 
+      <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-3 dark:border-slate-800 dark:bg-slate-900">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="प्रयोगकर्ता, शाखा, वा रेकर्ड नं. खोज्नुहोस्..."
+            className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-8 pr-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+          />
+        </div>
+        <select
+          value={actionFilter}
+          onChange={(e) => setActionFilter(e.target.value)}
+          aria-label="कार्य अनुसार फिल्टर"
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+        >
+          <option value="all">सबै कार्य</option>
+          {actionOptions.map((act) => (
+            <option key={act} value={act}>
+              {AUDIT_ACTION_LABELS[act] || act}
+            </option>
+          ))}
+        </select>
+        <select
+          value={resultFilter}
+          onChange={(e) => setResultFilter(e.target.value as 'all' | 'success' | 'failure')}
+          aria-label="नतिजा अनुसार फिल्टर"
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+        >
+          <option value="all">सबै नतिजा</option>
+          <option value="success">सफल मात्र</option>
+          <option value="failure">असफल मात्र</option>
+        </select>
+      </div>
+
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[850px] text-left text-xs">
@@ -469,7 +564,7 @@ export function AuditLogsView({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {logs.map((entry) => (
+              {filteredLogs.map((entry) => (
                 <tr key={entry.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600 dark:text-slate-300">
                     {formatAuditTimestamp(entry.timestamp)}
@@ -511,10 +606,10 @@ export function AuditLogsView({
                   </td>
                 </tr>
               ))}
-              {!loading && logs.length === 0 && (
+              {!loading && filteredLogs.length === 0 && (
                 <tr>
                   <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
-                    अडिट लग उपलब्ध छैन।
+                    फिल्टर अनुसार अडिट लग उपलब्ध छैन।
                   </td>
                 </tr>
               )}

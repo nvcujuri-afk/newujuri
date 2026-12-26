@@ -8,7 +8,18 @@ import {
   normalizeDistrictName,
   PROVINCES,
 } from '../data/nepalData';
-import type { Complaint } from '../types/nvc';
+import type {
+  CitizenCharterMonitoringRecord,
+  Complaint,
+  EmployeeMonitoringRecord,
+  SurveyRecord,
+} from '../types/nvc';
+import {
+  computeMultiLayerDistrictStats,
+  findUncoveredDistricts,
+  joinDistrictStatsById,
+  type GisMapLayer,
+} from '../utils/districtMapData';
 import { formatBSDateDisplay, latinToDevanagari } from '../utils/nepaliCalendar';
 import { Modal, StatusLabel } from './ui/Primitives';
 
@@ -41,6 +52,7 @@ function ringToPath(ring: number[][]): string {
 }
 
 export interface NepalDistrictFeature {
+  districtId: string;
   districtName: string;
   rawName: string;
   path: string;
@@ -71,9 +83,19 @@ export function useNepalDistrictFeatures() {
         const mappedName = rawNames
           .map(normalizeDistrictName)
           .find((name) => getDistrictId(name));
-        if (!mappedName) continue;
+        if (!mappedName) {
+          if (import.meta.env?.DEV) {
+            console.warn('[district-map] GeoJSON feature district mapping failed', {
+              properties: props,
+              rawNames,
+            });
+          }
+          continue;
+        }
         const rawName =
           rawNames.find((name) => normalizeDistrictName(name) === mappedName) || rawNames[0] || '';
+        const districtId = getDistrictId(mappedName);
+        if (!districtId) continue;
         const districtName = mappedName;
         const geom = feat.geometry;
         if (!geom) continue;
@@ -103,6 +125,7 @@ export function useNepalDistrictFeatures() {
 
         if (paths.length > 0) {
           parsed.push({
+            districtId,
             districtName,
             rawName,
             path: paths.join(' '),
@@ -125,10 +148,30 @@ export function useNepalDistrictFeatures() {
   return { features, geoStatus, loadGeoJson };
 }
 
-export function HotspotMapView({ complaints }: { complaints: Complaint[] }) {
+const LAYER_LABELS: Record<GisMapLayer, string> = {
+  complaints: 'उजुरी अभिलेख',
+  all_monitoring: 'समग्र अनुगमन (बडापत्र + समय/पोशाक + सर्वेक्षण)',
+  charters: 'नागरिक बडापत्र अनुगमन',
+  employee_monitoring: 'समय/पोशाक अनुगमन',
+  surveys: 'सेवाग्राही सर्वेक्षण',
+};
+
+export function HotspotMapView({
+  complaints,
+  charters = [],
+  empMonitoring = [],
+  surveys = [],
+}: {
+  complaints: Complaint[];
+  charters?: CitizenCharterMonitoringRecord[];
+  empMonitoring?: EmployeeMonitoringRecord[];
+  surveys?: SurveyRecord[];
+}) {
   const { features, geoStatus, loadGeoJson } = useNepalDistrictFeatures();
+  const [mapLayer, setMapLayer] = useState<GisMapLayer>('complaints');
   const [provinceFilter, setProvinceFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [highlightUncovered, setHighlightUncovered] = useState(false);
   const [hoveredDistrict, setHoveredDistrict] = useState<string | null>(null);
   const [selectedDistrict, setSelectedDistrict] = useState<string | null>(null);
 
@@ -143,30 +186,46 @@ export function HotspotMapView({ complaints }: { complaints: Complaint[] }) {
     });
   }, [complaints, provinceFilter, statusFilter]);
 
+  const layerStats = useMemo(
+    () =>
+      computeMultiLayerDistrictStats({
+        complaints,
+        charters,
+        empMonitoring,
+        surveys,
+        layer: mapLayer,
+        provinceFilter,
+        statusFilter,
+      }),
+    [charters, complaints, empMonitoring, mapLayer, provinceFilter, statusFilter, surveys]
+  );
+
+  const uncoveredDistricts = useMemo(
+    () => findUncoveredDistricts(layerStats, provinceFilter),
+    [layerStats, provinceFilter]
+  );
+
   const districtStats = useMemo(() => {
     const map = new Map<
       string,
       { total: number; pending: number; progress: number; resolved: number; items: Complaint[] }
     >();
-    scopedComplaints.forEach((c) => {
-      const dist = normalizeDistrictName(c.district) || c.district || '';
-      if (!dist) return;
-      const entry = map.get(dist) || {
-        total: 0,
-        pending: 0,
-        progress: 0,
-        resolved: 0,
-        items: [],
-      };
-      entry.total += 1;
-      if (c.status === 'pending') entry.pending += 1;
-      else if (c.status === 'progress') entry.progress += 1;
-      else if (c.status === 'resolved') entry.resolved += 1;
-      entry.items.push(c);
-      map.set(dist, entry);
+    layerStats.forEach((stat, dist) => {
+      map.set(dist, {
+        total: stat.total,
+        pending: stat.pending,
+        progress: stat.progress,
+        resolved: stat.resolved,
+        items:
+          mapLayer === 'complaints'
+            ? scopedComplaints.filter(
+                (c) => (normalizeDistrictName(c.district) || c.district || '') === dist
+              )
+            : [],
+      });
     });
     return map;
-  }, [scopedComplaints]);
+  }, [layerStats, mapLayer, scopedComplaints]);
 
   const maxCount = useMemo(() => {
     let m = 1;
@@ -195,6 +254,9 @@ export function HotspotMapView({ complaints }: { complaints: Complaint[] }) {
     }
     const stat = districtStats.get(districtName);
     if (!stat || stat.total === 0) {
+      if (highlightUncovered) {
+        return 'fill-rose-200 dark:fill-rose-950/70';
+      }
       return isHovered
         ? 'fill-slate-200 dark:fill-slate-700'
         : 'fill-slate-100 dark:fill-slate-800/80';
@@ -223,6 +285,18 @@ export function HotspotMapView({ complaints }: { complaints: Complaint[] }) {
 
         <div className="flex flex-wrap items-center gap-2">
           <select
+            value={mapLayer}
+            onChange={(e) => setMapLayer(e.target.value as GisMapLayer)}
+            aria-label="नक्सा Layer छनोट"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
+          >
+            {Object.entries(LAYER_LABELS).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <select
             value={provinceFilter}
             onChange={(e) => setProvinceFilter(e.target.value)}
             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
@@ -234,16 +308,29 @@ export function HotspotMapView({ complaints }: { complaints: Complaint[] }) {
               </option>
             ))}
           </select>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+          {mapLayer === 'complaints' && (
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="all">सबै अवस्था</option>
+              <option value="pending">काम बाँकी</option>
+              <option value="process">चालु</option>
+              <option value="resolved">फर्छ्यौट</option>
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={() => setHighlightUncovered((prev) => !prev)}
+            className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+              highlightUncovered
+                ? 'border-rose-500 bg-rose-50 text-rose-700 dark:border-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+            }`}
           >
-            <option value="all">सबै अवस्था</option>
-            <option value="pending">काम बाँकी</option>
-            <option value="progress">चालु</option>
-            <option value="resolved">फर्छ्यौट</option>
-          </select>
+            अनुगमन नभएका ({latinToDevanagari(uncoveredDistricts.length)})
+          </button>
           {geoStatus === 'fallback' && (
             <button
               type="button"
@@ -280,10 +367,22 @@ export function HotspotMapView({ complaints }: { complaints: Complaint[] }) {
 
             {hoveredDistrict && (
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium tabular-nums dark:border-slate-700 dark:bg-slate-950">
-                {hoveredDistrict}: {latinToDevanagari(activeHoverStat?.total || 0)} उजुरी
+                {hoveredDistrict}: {latinToDevanagari(activeHoverStat?.total || 0)}{' '}
+                {mapLayer === 'complaints' ? 'उजुरी' : 'अभिलेख'}
               </div>
             )}
           </div>
+
+          {highlightUncovered && uncoveredDistricts.length > 0 && (
+            <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50/70 p-2.5 text-[11px] text-rose-900 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-200">
+              <p className="font-semibold">
+                {LAYER_LABELS[mapLayer]} अभिलेख नभएका जिल्लाहरू ({latinToDevanagari(uncoveredDistricts.length)}):
+              </p>
+              <p className="mt-1 leading-relaxed text-rose-800 dark:text-rose-300">
+                {uncoveredDistricts.join(', ')}
+              </p>
+            </div>
+          )}
 
           <div className="relative overflow-hidden rounded-lg border border-slate-100 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-950/60">
             {geoStatus === 'loading' ? (
@@ -477,6 +576,12 @@ export interface EmployeeMonitoringDistrictStats {
   notFoundCount: number;
   uniformCount: number;
   nonComplianceCount: number;
+  timeCheckedPersonInspections: number | null;
+  uniformCheckedPersonInspections: number | null;
+  timeRate: number | null;
+  uniformRate: number | null;
+  timeUnavailableReason?: string;
+  uniformUnavailableReason?: string;
   affectedPersonInspections: number | null;
   checkedPersonInspections: number | null;
   rate: number | null;
@@ -494,33 +599,64 @@ export function EmployeeMonitoringChoroplethMap({
 }) {
   const { features, geoStatus, loadGeoJson } = useNepalDistrictFeatures();
   const [hoveredDistrict, setHoveredDistrict] = useState('');
-  const [threshold, setThreshold] = useState(10);
   const [zoom, setZoom] = useState(1);
+  const [indicator, setIndicator] = useState<'time' | 'uniform'>('time');
   const districtCount = new Set(
-    features
-      .filter((feature) => getDistrictId(feature.districtName))
-      .map((feature) => normalizeDistrictName(feature.districtName))
+    features.filter((feature) => feature.districtId).map((feature) => feature.districtId)
   ).size;
-  const mappedDistrictCount = features.filter((feature) =>
-    Boolean(getDistrictId(feature.districtName))
-  ).length;
+  const mappedDistrictCount = features.filter((feature) => feature.districtId).length;
   const mapReady =
     geoStatus === 'loaded' &&
     features.length === 77 &&
     districtCount === 77 &&
     mappedDistrictCount === 77;
+  const districtStatsById = useMemo(
+    () => joinDistrictStatsById(districtStats, { debug: import.meta.env?.DEV }),
+    [districtStats]
+  );
   const activeDistrict = hoveredDistrict || selectedDistrict;
-  const activeStats = activeDistrict ? districtStats[activeDistrict] : undefined;
+  const activeDistrictId = getDistrictId(activeDistrict);
+  const activeStats = activeDistrictId ? districtStatsById.get(activeDistrictId) : undefined;
   const allInspections = Object.values(districtStats).reduce(
     (total, stats) => total + stats.inspectionCount,
     0
   );
   const viewBox = `${(SVG_W - SVG_W / zoom) / 2} ${(SVG_H - SVG_H / zoom) / 2} ${SVG_W / zoom} ${SVG_H / zoom}`;
 
-  const fillColor = (districtName: string) => {
-    const stats = districtStats[districtName];
-    if (!stats || stats.inspectionCount === 0 || stats.rate === null) return '#9CA3AF';
-    return stats.rate >= threshold ? '#DC2626' : '#16A34A';
+  useEffect(() => {
+    if (!import.meta.env?.DEV) return;
+    const targetDistrictIds = ['MUSTANG', 'TEHRATHUM', 'MAKWANPUR'];
+    targetDistrictIds.forEach((districtId) => {
+      const feature = features.find((item) => item.districtId === districtId);
+      const stats = districtStatsById.get(districtId);
+      if (feature || stats) {
+        console.info('[district-map] target district trace', {
+          districtId,
+          geoJsonRawName: feature?.rawName,
+          geoJsonDistrictName: feature?.districtName,
+          aggregatedStats: stats,
+        });
+      }
+    });
+  }, [districtStatsById, features]);
+
+  const indicatorRate = (stats?: EmployeeMonitoringDistrictStats) =>
+    indicator === 'time' ? stats?.timeRate : stats?.uniformRate;
+
+  const fillColor = (districtId: string) => {
+    const stats = districtStatsById.get(districtId);
+    const rate = indicatorRate(stats);
+    if (
+      !stats ||
+      stats.inspectionCount === 0 ||
+      rate === null ||
+      rate === undefined
+    ) return '#9CA3AF';
+    if (rate === 0) return '#16A34A';
+    if (rate <= 25) return '#60A5FA';
+    if (rate <= 50) return '#FACC15';
+    if (rate <= 75) return '#F97316';
+    return '#DC2626';
   };
 
   const selectDistrict = (district: string) => {
@@ -591,13 +727,15 @@ export function EmployeeMonitoringChoroplethMap({
                   {features.map((feature) => {
                     const district = normalizeDistrictName(feature.districtName) || feature.districtName;
                     const active = selectedDistrict === district;
+                    const stats = districtStatsById.get(feature.districtId);
+                    const rate = indicatorRate(stats);
                     return (
                       <g
                         key={feature.rawName}
                         role="button"
                         tabIndex={0}
                         aria-pressed={active}
-                        aria-label={`${district} जिल्ला, ${districtStats[district]?.inspectionCount || 0} अनुगमन`}
+                        aria-label={`${district} जिल्ला, ${stats?.inspectionCount || 0} अनुगमन, ${indicator === 'time' ? 'समय' : 'पोशाक'} अपरिपालना ${rate === null || rate === undefined ? 'डाटा उपलब्ध छैन' : `${rate.toFixed(1)}%`}`}
                         className="cursor-pointer"
                         onMouseEnter={() => setHoveredDistrict(district)}
                         onMouseLeave={() => setHoveredDistrict('')}
@@ -613,7 +751,7 @@ export function EmployeeMonitoringChoroplethMap({
                       >
                         <path
                           d={feature.path}
-                          fill={fillColor(district)}
+                          fill={fillColor(feature.districtId)}
                           stroke={active ? '#1D4ED8' : undefined}
                           strokeWidth={active ? 2.8 : 0.9}
                           className={active ? '' : 'stroke-white dark:stroke-slate-900'}
@@ -629,36 +767,50 @@ export function EmployeeMonitoringChoroplethMap({
       </div>
       <aside className="flex flex-col gap-4 rounded-lg border border-slate-100 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 lg:col-span-4">
         <div>
-          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">अनुपालन दरको नक्सा</h3>
+          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+            {indicator === 'time' ? 'समय अपरिपालना' : 'पोशाक अपरिपालना'} दरको नक्सा
+          </h3>
           <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
             {latinToDevanagari(allInspections)} अनुगमन अभिलेखको फिल्टर गरिएको तथ्याङ्क।
-            अनुपालन दरमा एउटै अनुगमनभित्र दोहोरिएका कर्मचारीलाई एकपटक मात्र गनिन्छ।
+            समय वा पोशाक अपरिपालना संख्या र अनुगमन गरिएका कर्मचारीको आधारमा दर गणना गरिन्छ।
           </p>
         </div>
-        <label className="space-y-2 text-xs font-medium text-slate-700 dark:text-slate-300">
-          <span className="flex items-center justify-between gap-2">
-            <span>उच्च अपरिपालना दरको सीमा</span>
-            <span className="tabular-nums text-blue-700 dark:text-blue-400">{latinToDevanagari(threshold)}%</span>
-          </span>
-          <input
-            type="range"
-            min="1"
-            max="100"
-            step="1"
-            value={threshold}
-            onChange={(event) => setThreshold(Number(event.target.value))}
-            className="w-full accent-blue-700"
-            aria-label="उच्च अपरिपालना दरको सीमा प्रतिशत"
-          />
-        </label>
+        <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 text-xs dark:bg-slate-800">
+          <button
+            type="button"
+            onClick={() => setIndicator('time')}
+            className={`rounded-md px-2 py-1.5 font-medium ${indicator === 'time' ? 'bg-white text-blue-700 shadow-sm dark:bg-slate-950 dark:text-blue-300' : 'text-slate-600 dark:text-slate-300'}`}
+          >
+            समय
+          </button>
+          <button
+            type="button"
+            onClick={() => setIndicator('uniform')}
+            className={`rounded-md px-2 py-1.5 font-medium ${indicator === 'uniform' ? 'bg-white text-blue-700 shadow-sm dark:bg-slate-950 dark:text-blue-300' : 'text-slate-600 dark:text-slate-300'}`}
+          >
+            पोशाक
+          </button>
+        </div>
         <div className="space-y-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
           <div className="flex items-center gap-2">
-            <span className="h-3 w-3 rounded-sm bg-[#DC2626]" />
-            <span className="text-slate-700 dark:text-slate-300">उच्च दर: ≥ {latinToDevanagari(threshold)}%</span>
+            <span className="h-3 w-3 rounded-sm bg-[#16A34A]" />
+            <span className="text-slate-700 dark:text-slate-300">०% अपरिपालना</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="h-3 w-3 rounded-sm bg-[#16A34A]" />
-            <span className="text-slate-700 dark:text-slate-300">न्यून दर: &lt; {latinToDevanagari(threshold)}%</span>
+            <span className="h-3 w-3 rounded-sm bg-[#60A5FA]" />
+            <span className="text-slate-700 dark:text-slate-300">०% भन्दा बढी–२५%</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="h-3 w-3 rounded-sm bg-[#FACC15]" />
+            <span className="text-slate-700 dark:text-slate-300">२५% भन्दा बढी–५०%</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="h-3 w-3 rounded-sm bg-[#F97316]" />
+            <span className="text-slate-700 dark:text-slate-300">५०% भन्दा बढी–७५%</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="h-3 w-3 rounded-sm bg-[#DC2626]" />
+            <span className="text-slate-700 dark:text-slate-300">७५% भन्दा बढी–१००%</span>
           </div>
           <div className="flex items-center gap-2">
             <span className="h-3 w-3 rounded-sm bg-[#9CA3AF]" />
@@ -696,25 +848,29 @@ export function EmployeeMonitoringChoroplethMap({
               )}
             </div>
             <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-slate-600 dark:text-slate-300">
-              <span>जम्मा अनुगमन</span><strong className="text-right tabular-nums">{latinToDevanagari(activeStats?.inspectionCount || 0)}</strong>
-              <span>अनुपस्थित/ढिला</span><strong className="text-right tabular-nums">{latinToDevanagari(activeStats?.timeCount || 0)}</strong>
-              <span>अघिल्लो मितिमा अनुपस्थित</span><strong className="text-right tabular-nums">{latinToDevanagari(activeStats?.previousAbsenceCount || 0)}</strong>
-              <span>कार्यकक्षमा नभेटिएको</span><strong className="text-right tabular-nums">{latinToDevanagari(activeStats?.notFoundCount || 0)}</strong>
-              <span>तोकिएको पोशाक नलगाएको</span><strong className="text-right tabular-nums">{latinToDevanagari(activeStats?.uniformCount || 0)}</strong>
-              <span>जम्मा अपरिपालना घटना</span><strong className="text-right tabular-nums">{latinToDevanagari(activeStats?.nonComplianceCount || 0)}</strong>
-              <span>अपरिपालना दर</span>
+              <span>अनुगमन अभिलेख</span><strong className="text-right tabular-nums">{latinToDevanagari(activeStats?.inspectionCount || 0)}</strong>
+              <span>अनुगमन गरिएका कर्मचारी</span><strong className="text-right tabular-nums">{latinToDevanagari(activeStats?.timeCheckedPersonInspections ?? activeStats?.uniformCheckedPersonInspections ?? 0)}</strong>
+              <span>समय अपरिपालना संख्या</span><strong className="text-right tabular-nums">{latinToDevanagari(activeStats?.timeCount || 0)}</strong>
+              <span>समय अपरिपालना दर</span>
               <strong className="text-right tabular-nums">
-                {activeStats?.rate === null || activeStats?.rate === undefined
+                {activeStats?.timeRate === null || activeStats?.timeRate === undefined
                   ? 'गणना उपलब्ध छैन'
-                  : `${latinToDevanagari(activeStats.rate.toFixed(1))}%`}
+                  : `${latinToDevanagari(activeStats.timeRate.toFixed(1))}%`}
+              </strong>
+              <span>पोशाक अपरिपालना संख्या</span><strong className="text-right tabular-nums">{latinToDevanagari(activeStats?.uniformCount || 0)}</strong>
+              <span>पोशाक अपरिपालना दर</span>
+              <strong className="text-right tabular-nums">
+                {activeStats?.uniformRate === null || activeStats?.uniformRate === undefined
+                  ? 'गणना उपलब्ध छैन'
+                  : `${latinToDevanagari(activeStats.uniformRate.toFixed(1))}%`}
               </strong>
             </div>
             <p className="mt-2 border-t border-blue-200 pt-2 text-[10px] leading-4 text-slate-500 dark:border-blue-900 dark:text-slate-400">
-              दर = कुनै पनि विवरणमा परेका फरक कर्मचारी-अनुगमन ÷ कार्यरत कर्मचारी-अनुगमन।
-              {activeStats?.rate === null && activeStats.rateUnavailableReason
-                ? ` ${activeStats.rateUnavailableReason}`
-                : activeStats?.rate !== null && activeStats?.rate !== undefined
-                  ? ` (${latinToDevanagari(activeStats.affectedPersonInspections || 0)} / ${latinToDevanagari(activeStats.checkedPersonInspections || 0)})`
+              समय/पोशाक अपरिपालना संख्या ÷ अनुगमन गरिएका कर्मचारी × १००।
+              {activeStats?.timeRate === null && activeStats?.timeUnavailableReason
+                ? ` ${activeStats.timeUnavailableReason}`
+                : activeStats?.timeRate !== null && activeStats?.timeRate !== undefined
+                  ? ` (${latinToDevanagari(activeStats.timeCount)} / ${latinToDevanagari(activeStats.timeCheckedPersonInspections || 0)})`
                   : ''}
             </p>
           </section>

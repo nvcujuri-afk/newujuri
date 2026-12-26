@@ -73,7 +73,7 @@ import { DashboardOverview } from './components/DashboardOverview';
 import { NewComplaintForm } from './components/NewComplaintForm';
 import { PortalEntry } from './components/PortalEntry';
 import { SpecialChannelsView } from './components/SpecialChannelsView';
-import { Modal, StatusLabel, TableSkeleton, ToastContainer, type ToastMessage } from './components/ui/Primitives';
+import { ErrorBoundary, Modal, StatusLabel, TableSkeleton, ToastContainer, type ToastMessage } from './components/ui/Primitives';
 
 const HotspotMapView = lazy(() =>
   import('./components/HotspotMapView').then((m) => ({ default: m.HotspotMapView }))
@@ -135,6 +135,11 @@ const FollowUpTrackingView = lazy(() =>
 const InstructionFollowUpView = lazy(() =>
   import('./components/InstructionFollowUpView').then((m) => ({
     default: m.InstructionFollowUpView,
+  }))
+);
+const DataQualityView = lazy(() =>
+  import('./components/DataQualityView').then((m) => ({
+    default: m.DataQualityView,
   }))
 );
 
@@ -874,7 +879,7 @@ export default function App() {
       description: oc.description,
       shakha: targetShakha,
       mahashakha: parentMahashakhaForShakha(targetShakha),
-      status: 'progress',
+      status: 'process',
       source: 'online',
       province: oc.province,
       district: oc.district,
@@ -889,7 +894,7 @@ export default function App() {
     const [ocRes, saveRes] = await Promise.all([
       postToGoogleSheets('updateOnlineComplaint', {
         id: onlineId,
-        status: 'progress',
+        status: 'process',
         assignedShakha: targetShakha,
         assignedDate,
         instructions,
@@ -905,7 +910,7 @@ export default function App() {
       setOnlineComplaints((prev) =>
         prev.map((item) =>
           item.id === onlineId
-            ? { ...item, status: 'progress', assignedShakha: targetShakha, assignedDate, instructions }
+            ? { ...item, status: 'process', assignedShakha: targetShakha, assignedDate, instructions }
             : item
         )
       );
@@ -1416,7 +1421,8 @@ export default function App() {
         onQuickViewComplaint={(c) => setQuickViewComplaint(c)}
         counts={channelCounts}
       >
-        <Suspense fallback={<TableSkeleton rows={6} cols={5} />}>
+        <ErrorBoundary key={activeTab} onReset={() => setActiveTab('dashboard')}>
+          <Suspense fallback={<TableSkeleton rows={6} cols={5} />}>
           {activeTab === 'dashboard' && (
             <DashboardOverview
               user={user}
@@ -1523,6 +1529,7 @@ export default function App() {
           {activeTab === 'project_monitoring' && canAccessTechnicalModules(user) && (
             <ProjectMonitoringView
               records={projectMonitoring}
+              fiscalYear={fiscalYear}
               user={user}
               onSave={handleSaveProjectMonitoring}
               onDelete={handleDeleteProjectMonitoring}
@@ -1567,6 +1574,7 @@ export default function App() {
               charters={charters}
               empMonitoring={empMonitoring}
               projects={projects}
+              complaints={fiscalFilteredComplaints}
               onNotify={notify}
             />
           )}
@@ -1610,7 +1618,12 @@ export default function App() {
           )}
 
           {activeTab === 'hotspot_map' && (
-            <HotspotMapView complaints={fiscalFilteredComplaints} />
+            <HotspotMapView
+              complaints={fiscalFilteredComplaints}
+              charters={charters}
+              empMonitoring={empMonitoring}
+              surveys={surveys}
+            />
           )}
 
           {activeTab === 'calendar' && (
@@ -1637,6 +1650,15 @@ export default function App() {
 
           {activeTab === 'branch_reports' && user.role === 'admin' && (
             <BranchReportsView complaints={fiscalFilteredComplaints} />
+          )}
+
+          {activeTab === 'data_quality' && (
+            <DataQualityView
+              complaints={resolvedComplaints}
+              charters={charters}
+              empMonitoring={empMonitoring}
+              surveys={surveys}
+            />
           )}
 
           {activeTab === 'notices' && (
@@ -1672,7 +1694,8 @@ export default function App() {
               onChangePassword={handleChangePassword}
             />
           )}
-        </Suspense>
+          </Suspense>
+        </ErrorBoundary>
       </DashboardLayout>
 
       {/* Quick View Modal from DashboardOverview */}
@@ -1808,7 +1831,12 @@ export default function App() {
         )}
       </Modal>
 
-      <AiAssistantWidget complaints={fiscalFilteredComplaints} />
+      <AiAssistantWidget
+        complaints={fiscalFilteredComplaints}
+        charters={charters}
+        empMonitoring={empMonitoring}
+        surveys={surveys}
+      />
 
       <ToastContainer
         toasts={toasts}

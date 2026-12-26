@@ -1,4 +1,5 @@
 import type { Complaint, FiscalYearFilter } from '../types/nvc';
+import { normalizeComplaintStatus } from '../services/complaintSheetMapper';
 import {
   DAYS_IN_BS_MONTH,
   convertBStoADDate,
@@ -12,14 +13,16 @@ export interface FiscalComplaintStats {
   currentFiscalComplaints: number;
   progress: number;
   pending: number;
+  unknown: number;
 }
 
 export function calculateResolvedComplaintCount(
   totalComplaints: number,
   progress: number,
-  pending: number
+  pending: number,
+  unknown = 0
 ): number {
-  return totalComplaints - progress - pending;
+  return totalComplaints - progress - pending - unknown;
 }
 
 function parseComplaintDate(raw?: string): Date | null {
@@ -79,29 +82,10 @@ export function hasValidComplaintRegistrationDate(complaint: Complaint): boolean
 
 export function getDashboardComplaintStatus(
   complaint: Complaint
-): 'resolved' | 'pending' | 'progress' | null {
+): 'resolved' | 'pending' | 'process' | null {
   const raw = complaint.statusRaw !== undefined ? complaint.statusRaw : complaint.status;
-  const status = String(raw || '').trim().toLowerCase();
-  if (
-    status === 'फर्छ्यौट' ||
-    status === 'फछ्र्यौट' ||
-    status === 'फछर्यौट' ||
-    status === 'resolved' ||
-    status === 'closed'
-  ) {
-    return 'resolved';
-  }
-  if (status === 'काम बाँकी' || status === 'pending') return 'pending';
-  if (
-    status === 'चालु' ||
-    status === 'चालू' ||
-    status === 'process' ||
-    status === 'progress' ||
-    status === 'in progress'
-  ) {
-    return 'progress';
-  }
-  return null;
+  const status = normalizeComplaintStatus(raw);
+  return status === 'unknown' ? null : status;
 }
 
 function before(date: Date | null, boundary: Date): boolean {
@@ -115,8 +99,23 @@ function onOrAfter(date: Date | null, boundary: Date): boolean {
 export function calculateFiscalComplaintStats(
   complaints: Complaint[],
   fiscalYear: FiscalYearFilter
-): FiscalComplaintStats | null {
-  if (fiscalYear === 'all') return null;
+): FiscalComplaintStats {
+  if (fiscalYear === 'all') {
+    const fiscal2082 = calculateFiscalComplaintStats(complaints, '2082_83');
+    const fiscal2083 = calculateFiscalComplaintStats(complaints, '2083_84');
+    return {
+      totalComplaints: fiscal2082.totalComplaints + fiscal2083.totalComplaints,
+      previousFiscalResponsibility:
+        fiscal2082.previousFiscalResponsibility +
+        fiscal2083.previousFiscalResponsibility,
+      currentFiscalComplaints:
+        fiscal2082.currentFiscalComplaints +
+        fiscal2083.currentFiscalComplaints,
+      progress: fiscal2082.progress + fiscal2083.progress,
+      pending: fiscal2082.pending + fiscal2083.pending,
+      unknown: fiscal2082.unknown + fiscal2083.unknown,
+    };
+  }
 
   const start2082 = parseComplaintDate('2082-04-01');
   const start2083 = parseComplaintDate('2083-04-01');
@@ -141,7 +140,12 @@ export function calculateFiscalComplaintStats(
     const progress = complaints.filter(
       (complaint) =>
         before(getRegistrationDate(complaint), start2083) &&
-        getDashboardComplaintStatus(complaint) === 'progress'
+        getDashboardComplaintStatus(complaint) === 'process'
+    ).length;
+    const unknown = complaints.filter(
+      (complaint) =>
+        before(getRegistrationDate(complaint), start2083) &&
+        getDashboardComplaintStatus(complaint) === null
     ).length;
 
     return {
@@ -150,6 +154,7 @@ export function calculateFiscalComplaintStats(
       currentFiscalComplaints,
       progress,
       pending,
+      unknown,
     };
   }
 
@@ -157,7 +162,7 @@ export function calculateFiscalComplaintStats(
     const registrationDate = getRegistrationDate(complaint);
     if (!before(registrationDate, start2083)) return false;
     const status = getDashboardComplaintStatus(complaint);
-    if (status === 'pending' || status === 'progress') return true;
+    if (status === 'pending' || status === 'process') return true;
     return (
       status === 'resolved' && onOrAfter(parseComplaintDate(complaint.decisionDate), start2083)
     );
@@ -173,7 +178,12 @@ export function calculateFiscalComplaintStats(
   const progress = complaints.filter(
     (complaint) =>
       hasValidComplaintRegistrationDate(complaint) &&
-      getDashboardComplaintStatus(complaint) === 'progress'
+      getDashboardComplaintStatus(complaint) === 'process'
+  ).length;
+  const unknown = complaints.filter(
+    (complaint) =>
+      hasValidComplaintRegistrationDate(complaint) &&
+      getDashboardComplaintStatus(complaint) === null
   ).length;
 
   return {
@@ -182,5 +192,6 @@ export function calculateFiscalComplaintStats(
     currentFiscalComplaints,
     progress,
     pending,
+    unknown,
   };
 }

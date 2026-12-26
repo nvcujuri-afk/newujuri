@@ -2,6 +2,7 @@ import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
 import type { Complaint } from '../types/nvc';
+import { getComplaintStatusLabel } from '../services/complaintSheetMapper';
 import {
   NEPALI_MONTHS,
   convertBStoADDate,
@@ -11,9 +12,7 @@ import {
 } from './nepaliCalendar';
 
 export function statusLabelNepali(status: string): string {
-  if (status === 'resolved') return 'फर्छ्यौट';
-  if (status === 'progress') return 'चालु';
-  return 'काम बाँकी';
+  return getComplaintStatusLabel(status);
 }
 
 export function sourceLabelNepali(source: string): string {

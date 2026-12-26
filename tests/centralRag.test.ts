@@ -45,6 +45,23 @@ test('Central RAG chat retrieval returns citation-ready legal sources', () => {
   assert.deepEqual(result.centralRag.repositories, ['legal-knowledge']);
 });
 
+test('public procurement analysis includes Act and Regulation references', () => {
+  const result = analyzeComplaintWithCentralRag({
+    description:
+      'सार्वजनिक खरिद बोलपत्रमा मिलेमतो, लागत अनुमान र ठेक्का प्रक्रिया अनियमितता भएको उजुरी',
+    district: 'काठमाडौं',
+  });
+
+  assert.ok(
+    result.suggestedLaws.some((law) => law.name.includes('सार्वजनिक खरिद ऐन, २०६३')),
+    'Public Procurement Act missing'
+  );
+  assert.ok(
+    result.suggestedLaws.some((law) => law.name.includes('सार्वजनिक खरिद नियमावली, २०६४')),
+    'Public Procurement Regulations missing'
+  );
+});
+
 test('Supplemental PDF search excludes legacy-font text and validates exact section citations', () => {
   const stats = getLegalRagStats();
   assert.ok(stats.searchableSupplementalPdfChunksCount <= stats.supplementalPdfChunksCount);

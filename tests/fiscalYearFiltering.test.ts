@@ -11,6 +11,11 @@ import {
   normalizeBSDate,
   parseNepaliMonthNameDate,
 } from '../src/utils/nepaliCalendar';
+import {
+  calculateFiscalComplaintStats,
+  calculateResolvedComplaintCount,
+} from '../src/utils/dashboardComplaintStats';
+import type { Complaint } from '../src/types/nvc';
 
 test('exposes matching all-years and supported fiscal-year options', () => {
   assert.deepEqual(FISCAL_YEAR_OPTIONS, [
@@ -111,6 +116,15 @@ test('generic record filtering uses the supplied date field and reports reconcil
     ['c', 'd']
   );
   assert.equal(filterRecordsByFiscalYear(records, 'all', (record) => record.charterDate).length, 4);
+  assert.equal(
+    filterRecordsByFiscalYear(
+      records,
+      'all',
+      (record) => record.charterDate,
+      true
+    ).length,
+    5
+  );
 
   const reconciliation = getFiscalYearReconciliation(
     records,
@@ -121,4 +135,59 @@ test('generic record filtering uses the supplied date field and reports reconcil
   assert.equal(reconciliation.invalidOrMissingDateRecords, 1);
   assert.equal(reconciliation.fiscalYear2082_83, 2);
   assert.equal(reconciliation.fiscalYear2083_84, 2);
+});
+
+test('all fiscal-years aggregates resolved counts from both fiscal-year calculations', () => {
+  const makeComplaint = (
+    id: string,
+    date: string,
+    status: Complaint['status']
+  ): Complaint => ({
+    id,
+    date,
+    complainant: '',
+    accused: '',
+    description: '',
+    shakha: '',
+    mahashakha: '',
+    status,
+    source: 'internal',
+  });
+  const complaints = [
+    makeComplaint('2082-resolved', '2082-04-01', 'resolved'),
+    makeComplaint('2083-resolved', '2083-04-01', 'resolved'),
+  ];
+
+  const fiscal2082 = calculateFiscalComplaintStats(complaints, '2082_83');
+  const fiscal2083 = calculateFiscalComplaintStats(complaints, '2083_84');
+  const all = calculateFiscalComplaintStats(complaints, 'all');
+
+  assert.equal(
+    calculateResolvedComplaintCount(
+      fiscal2082.totalComplaints,
+      fiscal2082.progress,
+      fiscal2082.pending,
+      fiscal2082.unknown
+    ),
+    1
+  );
+  assert.equal(
+    calculateResolvedComplaintCount(
+      fiscal2083.totalComplaints,
+      fiscal2083.progress,
+      fiscal2083.pending,
+      fiscal2083.unknown
+    ),
+    1
+  );
+  assert.equal(all.totalComplaints, 2);
+  assert.equal(
+    calculateResolvedComplaintCount(
+      all.totalComplaints,
+      all.progress,
+      all.pending,
+      all.unknown
+    ),
+    2
+  );
 });

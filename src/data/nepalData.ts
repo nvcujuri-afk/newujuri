@@ -541,17 +541,36 @@ export const DISTRICT_NAME_MAP: Record<string, string> = {
   'NAWALPARASI (BARDGHAT SUSTA EAST)': 'नवलपरासी (बर्दघाट सुस्ता पूर्व)',
 };
 
-export function normalizeDistrictName(raw?: string | null): string {
+function districtNameKey(raw: string): string {
+  return raw
+    .normalize('NFC')
+    .replace(/[\p{P}\p{S}]+/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .toLocaleUpperCase('en-US');
+}
+
+const DISTRICT_CANONICAL_MAP = new Map<string, string>();
+Object.values(DISTRICTS_BY_PROVINCE)
+  .flat()
+  .forEach((district) => DISTRICT_CANONICAL_MAP.set(districtNameKey(district), district));
+Object.entries(DISTRICT_NAME_MAP).forEach(([districtId, district]) => {
+  DISTRICT_CANONICAL_MAP.set(districtNameKey(districtId), district);
+  DISTRICT_CANONICAL_MAP.set(districtNameKey(district), district);
+});
+
+export function normalizeDistrictName(raw?: string | number | null): string {
   const clean = normalizeLocationName(raw, 'district');
   if (!clean) return '';
-  const districtName = clean.replace(/\s+(?:जिल्ला|district)$/iu, '').trim();
+  const districtName = clean
+    .replace(/(?:[\s,_\-.,;:]+)(?:जिल्ला|district)$/iu, '')
+    .trim();
   const alias: string | undefined =
     LOCATION_NAME_ALIASES.districts[districtName as keyof typeof LOCATION_NAME_ALIASES.districts];
   const normalized = alias || districtName;
   if (DISTRICT_COORDINATES[normalized]) return normalized;
-  if (normalized === 'ओखलढुंगा') return 'ओखलढुङ्गा';
-  const upper = normalized.toUpperCase();
-  if (DISTRICT_NAME_MAP[upper]) return DISTRICT_NAME_MAP[upper];
+  const canonical = DISTRICT_CANONICAL_MAP.get(districtNameKey(normalized));
+  if (canonical) return canonical;
   return clean;
 }
 

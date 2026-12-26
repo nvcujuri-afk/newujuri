@@ -19,7 +19,7 @@ export interface User {
   permissions?: string;
 }
 
-export type ComplaintStatus = 'pending' | 'progress' | 'resolved';
+export type ComplaintStatus = 'pending' | 'process' | 'resolved' | 'unknown';
 
 export type FiscalYearFilter = 'all' | '2082_83' | '2083_84';
 
@@ -606,6 +606,7 @@ export type NavTabId =
   | 'branch_reports'
   | 'audit_logs'
   | 'legal_verification'
+  | 'data_quality'
   | 'notices'
   | 'users'
   | 'settings';

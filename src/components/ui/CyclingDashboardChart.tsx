@@ -1,4 +1,8 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  DashboardChartTooltip,
+  type DashboardChartTooltipData,
+} from './DashboardChartTooltip';
 
 export type DashboardChartType = 'pie' | 'donut' | 'bar' | 'line';
 
@@ -40,6 +44,8 @@ interface CyclingDashboardChartProps {
   stacked?: boolean;
   formatValue?: (value: number) => string;
   onCategoryClick?: (index: number) => void;
+  tooltipDenominators?: number | number[] | number[][];
+  tooltipDescription?: string;
 }
 
 const CENTER = 100;
@@ -92,7 +98,22 @@ export function CyclingDashboardChart({
   stacked = false,
   formatValue = (value) => String(value),
   onCategoryClick,
+  tooltipDenominators,
+  tooltipDescription,
 }: CyclingDashboardChartProps) {
+  const [hoveredTooltip, setHoveredTooltip] = useState<DashboardChartTooltipData | null>(null);
+  const [tooltipPosition, setTooltipPosition] = useState({ x: 12, y: 12 });
+  const chartContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const clearOutsideTooltip = (event: PointerEvent) => {
+      if (!chartContainerRef.current?.contains(event.target as Node)) {
+        setHoveredTooltip(null);
+      }
+    };
+    document.addEventListener('pointerdown', clearOutsideTooltip);
+    return () => document.removeEventListener('pointerdown', clearOutsideTooltip);
+  }, []);
   const values = series.flatMap((item) => item.values.map((value) => Math.max(0, value)));
   const maxValue = Math.max(
     1,
@@ -104,6 +125,52 @@ export function CyclingDashboardChart({
   );
   const total = values.reduce((sum, value) => sum + value, 0);
   const chartLabel = `${type === 'pie' ? 'पाई' : type === 'donut' ? 'डोनट' : type === 'bar' ? 'बार' : 'लाइन'} चार्ट`;
+
+  const tooltipPositionFromEvent = (event: React.SyntheticEvent): { x: number; y: number } => {
+    const nativeEvent = event.nativeEvent as MouseEvent;
+    const rect = (event.currentTarget as Element).getBoundingClientRect();
+    const clientX =
+      Number.isFinite(nativeEvent?.clientX) && nativeEvent.clientX > 0
+        ? nativeEvent.clientX
+        : rect.left + rect.width / 2;
+    const clientY =
+      Number.isFinite(nativeEvent?.clientY) && nativeEvent.clientY > 0
+        ? nativeEvent.clientY
+        : rect.top + rect.height / 2;
+    return {
+      x: Math.min(window.innerWidth - 210, Math.max(12, clientX)),
+      y: Math.min(window.innerHeight - 150, Math.max(12, clientY)),
+    };
+  };
+
+  const tooltipData = (
+    categoryIndex: number,
+    label: string,
+    count: number,
+    categoryTotal?: number,
+    seriesIndex = 0
+  ): DashboardChartTooltipData => {
+    const denominator =
+      typeof tooltipDenominators === 'number'
+        ? tooltipDenominators
+        : Array.isArray(tooltipDenominators)
+          ? Array.isArray(tooltipDenominators[0])
+            ? (tooltipDenominators as number[][])[seriesIndex]?.[categoryIndex] ?? null
+            : (tooltipDenominators as number[])[categoryIndex] ?? null
+          : categoryTotal ?? total;
+    return { label, count, denominator, description: tooltipDescription };
+  };
+
+  const showTooltip = (
+    event: React.SyntheticEvent,
+    data: DashboardChartTooltipData
+  ) => {
+    setTooltipPosition(tooltipPositionFromEvent(event));
+    setHoveredTooltip(data);
+  };
+
+  const clearHover = () => setHoveredTooltip(null);
+  const activeTooltip = hoveredTooltip;
 
   if (type === 'pie' || type === 'donut') {
     const innerRadius = type === 'donut'
@@ -121,12 +188,13 @@ export function CyclingDashboardChart({
     let startAngle = -Math.PI / 2;
 
     return (
-      <svg
-        viewBox="0 0 200 200"
-        className={chartSizeClassName}
-        role="group"
-        aria-label={chartLabel}
-      >
+      <div ref={chartContainerRef} className={`relative ${chartSizeClassName}`}>
+        <svg
+          viewBox="0 0 200 200"
+          className="h-full w-full"
+          role="group"
+          aria-label={chartLabel}
+        >
         {total > 0 && slices.length === 1 ? (
           <circle
             cx={CENTER}
@@ -137,7 +205,15 @@ export function CyclingDashboardChart({
             strokeWidth={1}
             role={onCategoryClick ? 'button' : undefined}
             tabIndex={onCategoryClick ? 0 : undefined}
-            onClick={onCategoryClick ? () => onCategoryClick(slices[0].categoryIndex) : undefined}
+            onPointerEnter={(event) => showTooltip(event, tooltipData(slices[0].categoryIndex, slices[0].label, slices[0].value, undefined, slices[0].seriesIndex))}
+            onPointerMove={(event) => showTooltip(event, tooltipData(slices[0].categoryIndex, slices[0].label, slices[0].value, undefined, slices[0].seriesIndex))}
+            onPointerLeave={clearHover}
+            onFocus={(event) => showTooltip(event, tooltipData(slices[0].categoryIndex, slices[0].label, slices[0].value, undefined, slices[0].seriesIndex))}
+            onBlur={clearHover}
+            onClick={(event) => {
+              showTooltip(event, tooltipData(slices[0].categoryIndex, slices[0].label, slices[0].value, undefined, slices[0].seriesIndex));
+              onCategoryClick?.(slices[0].categoryIndex);
+            }}
             onKeyDown={onCategoryClick ? (event) => {
               if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
@@ -157,7 +233,18 @@ export function CyclingDashboardChart({
             strokeWidth: 1,
             role: onCategoryClick ? 'button' : undefined,
             tabIndex: onCategoryClick ? 0 : undefined,
-            onClick: onCategoryClick ? () => onCategoryClick(slice.categoryIndex) : undefined,
+            onPointerEnter: (event: React.PointerEvent<SVGPathElement>) =>
+              showTooltip(event, tooltipData(slice.categoryIndex, slice.label, slice.value, undefined, slice.seriesIndex)),
+            onPointerMove: (event: React.PointerEvent<SVGPathElement>) =>
+              showTooltip(event, tooltipData(slice.categoryIndex, slice.label, slice.value, undefined, slice.seriesIndex)),
+            onPointerLeave: clearHover,
+            onFocus: (event: React.FocusEvent<SVGPathElement>) =>
+              showTooltip(event, tooltipData(slice.categoryIndex, slice.label, slice.value, undefined, slice.seriesIndex)),
+            onBlur: clearHover,
+            onClick: (event: React.MouseEvent<SVGPathElement>) => {
+              showTooltip(event, tooltipData(slice.categoryIndex, slice.label, slice.value, undefined, slice.seriesIndex));
+              onCategoryClick?.(slice.categoryIndex);
+            },
             onKeyDown: onCategoryClick
               ? (event: React.KeyboardEvent<SVGPathElement>) => {
                   if (event.key === 'Enter' || event.key === ' ') {
@@ -211,7 +298,11 @@ export function CyclingDashboardChart({
             )}
           </>
         )}
-      </svg>
+        </svg>
+        {activeTooltip && (
+          <DashboardChartTooltip data={activeTooltip} position={tooltipPosition} />
+        )}
+      </div>
     );
   }
 
@@ -229,12 +320,13 @@ export function CyclingDashboardChart({
   const labelLimit = categories.length > 5 ? 7 : 12;
 
   return (
-    <svg
-      viewBox={`0 0 ${width} ${height}`}
-      className={plotSizeClassName}
-      role="group"
-      aria-label={chartLabel}
-    >
+    <div ref={chartContainerRef} className={`relative ${plotSizeClassName}`}>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="h-full w-full"
+        role="group"
+        aria-label={chartLabel}
+      >
       {[0, 0.5, 1].map((fraction) => {
         const y = top + plotHeight * fraction;
         return (
@@ -262,7 +354,15 @@ export function CyclingDashboardChart({
               key={category}
               role={onCategoryClick ? 'button' : undefined}
               tabIndex={onCategoryClick ? 0 : undefined}
-              onClick={onCategoryClick ? () => onCategoryClick(categoryIndex) : undefined}
+              onPointerEnter={(event) => showTooltip(event, tooltipData(categoryIndex, category, categoryTotal, categoryTotal))}
+              onPointerMove={(event) => showTooltip(event, tooltipData(categoryIndex, category, categoryTotal, categoryTotal))}
+              onPointerLeave={clearHover}
+              onFocus={(event) => showTooltip(event, tooltipData(categoryIndex, category, categoryTotal, categoryTotal))}
+              onBlur={clearHover}
+              onClick={(event) => {
+                showTooltip(event, tooltipData(categoryIndex, category, categoryTotal, categoryTotal));
+                onCategoryClick?.(categoryIndex);
+              }}
               onKeyDown={onCategoryClick ? (event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
                   event.preventDefault();
@@ -314,7 +414,15 @@ export function CyclingDashboardChart({
                 key={`${seriesIndex}-${categoryIndex}`}
                 role={onCategoryClick ? 'button' : undefined}
                 tabIndex={onCategoryClick ? 0 : undefined}
-                onClick={onCategoryClick ? () => onCategoryClick(categoryIndex) : undefined}
+                onPointerEnter={(event) => showTooltip(event, tooltipData(categoryIndex, `${category}${series.length > 1 ? ` — ${item.name}` : ''}`, value, undefined, seriesIndex))}
+                onPointerMove={(event) => showTooltip(event, tooltipData(categoryIndex, `${category}${series.length > 1 ? ` — ${item.name}` : ''}`, value, undefined, seriesIndex))}
+                onPointerLeave={clearHover}
+                onFocus={(event) => showTooltip(event, tooltipData(categoryIndex, `${category}${series.length > 1 ? ` — ${item.name}` : ''}`, value, undefined, seriesIndex))}
+                onBlur={clearHover}
+                onClick={(event) => {
+                  showTooltip(event, tooltipData(categoryIndex, `${category}${series.length > 1 ? ` — ${item.name}` : ''}`, value, undefined, seriesIndex));
+                  onCategoryClick?.(categoryIndex);
+                }}
                 onKeyDown={onCategoryClick ? (event) => {
                   if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
@@ -365,7 +473,15 @@ export function CyclingDashboardChart({
                 key={point.categoryIndex}
                 role={onCategoryClick ? 'button' : undefined}
                 tabIndex={onCategoryClick ? 0 : undefined}
-                onClick={onCategoryClick ? () => onCategoryClick(point.categoryIndex) : undefined}
+                onPointerEnter={(event) => showTooltip(event, tooltipData(point.categoryIndex, `${point.category}${series.length > 1 ? ` — ${item.name}` : ''}`, point.value, undefined, seriesIndex))}
+                onPointerMove={(event) => showTooltip(event, tooltipData(point.categoryIndex, `${point.category}${series.length > 1 ? ` — ${item.name}` : ''}`, point.value, undefined, seriesIndex))}
+                onPointerLeave={clearHover}
+                onFocus={(event) => showTooltip(event, tooltipData(point.categoryIndex, `${point.category}${series.length > 1 ? ` — ${item.name}` : ''}`, point.value, undefined, seriesIndex))}
+                onBlur={clearHover}
+                onClick={(event) => {
+                  showTooltip(event, tooltipData(point.categoryIndex, `${point.category}${series.length > 1 ? ` — ${item.name}` : ''}`, point.value, undefined, seriesIndex));
+                  onCategoryClick?.(point.categoryIndex);
+                }}
                 onKeyDown={onCategoryClick ? (event) => {
                   if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
@@ -397,6 +513,10 @@ export function CyclingDashboardChart({
           </text>
         );
       })}
-    </svg>
+      </svg>
+      {activeTooltip && (
+        <DashboardChartTooltip data={activeTooltip} position={tooltipPosition} />
+      )}
+    </div>
   );
 }

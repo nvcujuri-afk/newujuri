@@ -124,7 +124,7 @@ interface AnalyticsRow {
 const CHART_COLORS = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#db2777', '#0891b2'];
 const STATUS_LABELS = {
   pending: statusLabelNepali('pending'),
-  progress: statusLabelNepali('progress'),
+  progress: statusLabelNepali('process'),
   resolved: statusLabelNepali('resolved'),
 };
 const inputClass = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
@@ -1105,7 +1105,7 @@ export function OfficerWorkloadView({
             <select className={selectClass} value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}>
               <option value="all">सबै स्थिति</option>
               <option value="pending">{STATUS_LABELS.pending}</option>
-              <option value="progress">{STATUS_LABELS.progress}</option>
+              <option value="process">{STATUS_LABELS.progress}</option>
               <option value="resolved">{STATUS_LABELS.resolved}</option>
             </select>
           </label>

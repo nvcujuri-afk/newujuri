@@ -83,7 +83,7 @@ export function buildSmartNotifications(params: {
       severity: 'critical',
       time: todayBs,
       targetTab: 'complaints',
-      targetFilter: { status: 'progress' },
+      targetFilter: { status: 'process' },
     });
   }
 

@@ -31,24 +31,54 @@ function makeAccessor(row: Record<string, unknown>) {
 }
 
 export function normalizeStatusCode(raw?: string | null): ComplaintStatus {
-  const status = String(raw || '').trim().toLowerCase();
-  if (!status) return 'pending';
+  return normalizeComplaintStatus(raw);
+}
+
+export function normalizeComplaintStatus(raw?: string | null): ComplaintStatus {
+  const status = String(raw ?? '').trim().toLowerCase();
   if (
     status === 'resolved' ||
     status === 'closed' ||
-    /फर्छ्यौट|फछ्र्यौट|फछर्यौट/.test(status)
+    status === 'फर्छ्यौट' ||
+    status === 'फछ्रयौट' ||
+    status === 'फछ्र्यौट' ||
+    status === 'फछर्यौट'
   ) {
     return 'resolved';
   }
   if (
+    status === 'process' ||
     status === 'progress' ||
     status === 'in progress' ||
     status === 'chalu' ||
-    /चालु|चालू/.test(status)
+    status === 'चालु' ||
+    status === 'चालू'
   ) {
-    return 'progress';
+    return 'process';
   }
-  return 'pending';
+  if (
+    status === 'pending' ||
+    status === 'काम बाँकी' ||
+    status === 'काम बाकी'
+  ) {
+    return 'pending';
+  }
+
+  const original = String(raw ?? '').trim();
+  if (original) {
+    console.warn('[ComplaintStatus] Unknown status:', original);
+  } else {
+    console.warn('[ComplaintStatus] Missing status');
+  }
+  return 'unknown';
+}
+
+export function getComplaintStatusLabel(status?: string | null): string {
+  const normalized = normalizeComplaintStatus(status);
+  if (normalized === 'resolved') return 'फर्छ्यौट';
+  if (normalized === 'process') return 'चालु';
+  if (normalized === 'pending') return 'काम बाँकी';
+  return 'अज्ञात स्थिति';
 }
 
 export function normalizeSourceCode(raw?: string | null): string {

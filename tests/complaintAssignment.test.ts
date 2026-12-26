@@ -20,7 +20,7 @@ function makeComplaint(overrides: Partial<Complaint> = {}): Complaint {
     description: 'विवरण',
     shakha: '',
     mahashakha: '',
-    status: 'progress',
+    status: 'process',
     source: 'internal',
     ...overrides,
   };

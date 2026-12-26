@@ -371,7 +371,7 @@ export async function chatWithNvcAssistant(
 export function buildComplaintsContextSummary(complaints: Complaint[]): string {
   const total = complaints.length;
   const pending = complaints.filter((c) => c.status === 'pending').length;
-  const progress = complaints.filter((c) => c.status === 'progress').length;
+  const progress = complaints.filter((c) => c.status === 'process').length;
   const resolved = complaints.filter((c) => c.status === 'resolved').length;
 
   const byShakha: Record<string, number> = {};

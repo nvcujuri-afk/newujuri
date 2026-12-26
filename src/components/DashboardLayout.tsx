@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   Bell,
   CalendarDays,
+  ChevronRight,
   ClipboardCheck,
   ClipboardList,
   Cloud,
   Clock3,
+  Database,
   FileCheck2,
   FilePlus2,
   FileSpreadsheet,
@@ -109,10 +112,27 @@ const TAB_TITLES: Record<NavTabId, string> = {
   branch_reports: 'शाखा रिपोर्टहरू',
   audit_logs: 'अडिट लग',
   legal_verification: 'कानुनी पाठ प्रमाणीकरण',
+  data_quality: 'डेटा गुणस्तर अनुगमन',
   notices: 'सूचना व्यवस्थापन',
   users: 'प्रयोगकर्ता व्यवस्थापन',
   settings: 'प्रणाली सेटिङ',
 };
+
+function getSessionRemainingMinutes(token?: string): number | null {
+  if (!token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  try {
+    const padded = parts[0].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(padded + '='.repeat((4 - (padded.length % 4)) % 4))) as {
+      expires?: number;
+    };
+    if (!payload.expires) return null;
+    return Math.floor((Number(payload.expires) - Date.now()) / 60000);
+  } catch {
+    return null;
+  }
+}
 
 export function DashboardLayout({
   user,
@@ -140,6 +160,21 @@ export function DashboardLayout({
   const [notifCategory, setNotifCategory] = useState<SmartNotificationCategory>('all');
   const [globalQuery, setGlobalQuery] = useState('');
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const globalSearchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setGlobalSearchOpen(true);
+        globalSearchInputRef.current?.focus();
+      } else if (event.key === 'Escape') {
+        setGlobalSearchOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
   const todayBsDisplay = formatBSDateDisplay(getCurrentNepaliDate());
   const notificationSeenStorageKey = `nvc_seen_notifications_${user.username}`;
   const [seenNotificationIds, setSeenNotificationIds] = useState<string[]>(() => {
@@ -218,6 +253,15 @@ export function DashboardLayout({
                 id: 'legal_verification' as NavTabId,
                 label: 'कानुनी पाठ प्रमाणीकरण',
                 icon: FileCheck2,
+              },
+            ]
+          : []),
+        ...(canManageIntake
+          ? [
+              {
+                id: 'data_quality' as NavTabId,
+                label: 'डेटा गुणस्तर अनुगमन',
+                icon: Database,
               },
             ]
           : []),
@@ -455,9 +499,10 @@ export function DashboardLayout({
           <div className="flex shrink-0 items-center gap-2">
             {/* Global Search */}
             <div className="relative hidden md:block">
-              <div className="app-topbar-control flex w-48 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 lg:w-60">
+              <div className="app-topbar-control flex w-48 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 lg:w-64">
                 <Search className="h-3.5 w-3.5 shrink-0 opacity-80" />
                 <input
+                  ref={globalSearchInputRef}
                   value={globalQuery}
                   onChange={(e) => {
                     setGlobalQuery(e.target.value);
@@ -465,7 +510,7 @@ export function DashboardLayout({
                   }}
                   onFocus={() => setGlobalSearchOpen(true)}
                   onBlur={() => setTimeout(() => setGlobalSearchOpen(false), 180)}
-                  placeholder="दर्ता नं / उजुरी खोज्नुहोस्..."
+                  placeholder="खोज्नुहोस्... (Ctrl+K)"
                   aria-label="ग्लोबल खोज"
                   className="min-w-0 flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/70"
                 />
@@ -483,6 +528,14 @@ export function DashboardLayout({
                 <div className="absolute right-0 top-full z-40 mt-2 w-80 rounded-xl border border-slate-200 bg-white p-2 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
                   {(() => {
                     const q = devanagariToLatin(globalQuery).trim().toLowerCase();
+                    const navHits = navGroups
+                      .flatMap((g) => g.items)
+                      .filter(
+                        (item) =>
+                          item.label.toLowerCase().includes(q) ||
+                          item.id.toLowerCase().includes(q)
+                      )
+                      .slice(0, 4);
                     const hits = complaints
                       .filter((c) => {
                         const hay = devanagariToLatin(
@@ -490,16 +543,34 @@ export function DashboardLayout({
                         ).toLowerCase();
                         return hay.includes(q);
                       })
-                      .slice(0, 6);
-                    if (hits.length === 0) {
+                      .slice(0, 5);
+                    if (hits.length === 0 && navHits.length === 0) {
                       return (
                         <p className="py-3 text-center text-xs text-slate-500">
-                          कुनै उजुरी फेला परेन।
+                          कुनै उजुरी वा मोड्युल फेला परेन।
                         </p>
                       );
                     }
                     return (
                       <div className="space-y-1">
+                        {navHits.map((nav) => {
+                          const NavIcon = nav.icon;
+                          return (
+                            <button
+                              key={nav.id}
+                              type="button"
+                              onMouseDown={() => {
+                                setGlobalSearchOpen(false);
+                                setGlobalQuery('');
+                                onSelectTab(nav.id);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg bg-slate-50 p-2 text-left text-xs font-medium text-[#1B5698] hover:bg-blue-50 dark:bg-slate-800/70 dark:text-blue-300 dark:hover:bg-slate-800"
+                            >
+                              <NavIcon className="h-3.5 w-3.5 shrink-0" />
+                              <span>मोड्युलमा जानुहोस्: {nav.label}</span>
+                            </button>
+                          );
+                        })}
                         {hits.map((c) => (
                           <button
                             key={c.id}
@@ -708,7 +779,53 @@ export function DashboardLayout({
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6">{children}</main>
+        {(() => {
+          const remainingMin = getSessionRemainingMinutes(user.sessionToken);
+          if (remainingMin !== null && remainingMin <= 15) {
+            return (
+              <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-200 sm:px-6">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    {remainingMin <= 0
+                      ? 'तपाईंको प्रमाणीकरण सत्र समाप्त भएको छ। डेटा सुरक्षित राख्न पुनः लगइन गर्नुहोस्।'
+                      : `तपाईंको प्रमाणीकरण सत्र करिब ${latinToDevanagari(remainingMin)} मिनेटमा समाप्त हुँदैछ।`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="rounded-md bg-amber-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800"
+                >
+                  पुनः लगइन गर्नुहोस्
+                </button>
+              </div>
+            );
+          }
+          return null;
+        })()}
+
+        <main className="flex-1 p-4 sm:p-6">
+          {activeTab !== 'dashboard' && (
+            <nav
+              aria-label="Breadcrumb"
+              className="no-print mb-4 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400"
+            >
+              <button
+                type="button"
+                onClick={() => onSelectTab('dashboard')}
+                className="font-medium text-[#1B5698] hover:underline dark:text-blue-400"
+              >
+                ड्यासबोर्ड
+              </button>
+              <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                {TAB_TITLES[activeTab]}
+              </span>
+            </nav>
+          )}
+          {children}
+        </main>
       </div>
     </div>
   );
