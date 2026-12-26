@@ -42,3 +42,28 @@ test('Netlify AI analyze function rejects invalid JSON input', async () => {
   assert.equal(parsed.success, false);
   assert.equal(parsed.error?.code, 'INVALID_DESCRIPTION');
 });
+
+test('Netlify AI analyze function returns source-safe fallback JSON', async () => {
+  const previous = process.env.NVC_LEGAL_DATA_DIR;
+  process.env.NVC_LEGAL_DATA_DIR = '/definitely/missing/nvc/legal-data';
+  try {
+    const { handler } = await import('../netlify/functions/ai-analyze');
+    const response = await handler({
+      httpMethod: 'POST',
+      body: JSON.stringify({
+        description: 'परीक्षण उजुरी विवरण पर्याप्त लामो छ भन्ने अवस्था',
+      }),
+    });
+    assert.equal(response.statusCode, 200);
+    const parsed = JSON.parse(response.body) as {
+      success?: boolean;
+      source?: string;
+      suggestedLaws?: unknown[];
+    };
+    assert.equal(parsed.success, true);
+    assert.ok(['fallback', 'ollama-rag', 'local-rag'].includes(parsed.source || ''));
+  } finally {
+    if (previous === undefined) delete process.env.NVC_LEGAL_DATA_DIR;
+    else process.env.NVC_LEGAL_DATA_DIR = previous;
+  }
+});
